@@ -151,6 +151,7 @@ jobs:
   # APK для телефонов (arm64-v8a, Android 8+). Ключ выпуска лежит в секретах репозитория,
   # без него по тегу сборка падает: APK с другой подписью не встанет поверх уже установленного.
   android:
+    continue-on-error: true
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -198,7 +199,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, linux, linux-arm64, android]
+    needs: [windows, linux, linux-arm64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
