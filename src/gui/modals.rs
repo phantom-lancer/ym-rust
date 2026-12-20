@@ -201,7 +201,8 @@ impl Ctx {
                 (st.cfg.lastfm_enabled, status)
             };
             self.lastfm_push_cfg();
-            let app = self.ui().global::<App>();
+            let ui = self.ui();
+            let app = ui.global::<App>();
             app.set_lastfm_on(on);
             app.set_lastfm_status(status.into());
             self.toast(if on { "Last.fm включён" } else { "Last.fm выключен" });
@@ -220,16 +221,18 @@ impl Ctx {
         if BUSY.swap(true, Ordering::SeqCst) {
             return;
         }
-        let app = self.ui().global::<App>();
+        let ui = self.ui();
+        let app = ui.global::<App>();
         app.set_lastfm_busy(true);
         app.set_lastfm_status("Открываем браузер…".into());
         let weak = self.ui.clone();
         std::thread::spawn(move || {
-            let fail = |weak: slint::Weak<super::AppWindow>, msg: String| {
+            let fail = |msg: String| {
                 BUSY.store(false, Ordering::SeqCst);
                 let _ = slint::invoke_from_event_loop(move || {
                     with_ctx(|c| {
-                        c.ui().global::<App>().set_lastfm_busy(false);
+                        let ui = c.ui();
+                        ui.global::<App>().set_lastfm_busy(false);
                         c.toast(format!("Last.fm: {msg}"));
                         c.lastfm_sync_ui();
                     });
@@ -238,7 +241,7 @@ impl Ctx {
             let client = yamusic_core::lastfm::Client::new(key.clone(), secret, "");
             let token = match client.get_token() {
                 Ok(token) => token,
-                Err(e) => return fail(weak, format!("не удалось войти: {e}")),
+                Err(e) => return fail(format!("не удалось войти: {e}")),
             };
             let url = yamusic_core::lastfm::auth_url(&key, &token);
             let w = weak.clone();
@@ -262,11 +265,11 @@ impl Ctx {
                         });
                         return;
                     }
-                    Err(e) if e.permanent() => return fail(weak, format!("не удалось войти: {e}")),
+                    Err(e) if e.permanent() => return fail(format!("не удалось войти: {e}")),
                     Err(e) => last_error = e.to_string(),
                 }
             }
-            fail(weak, format!("не дождались подтверждения ({last_error})"));
+            fail(format!("не дождались подтверждения ({last_error})"));
         });
     }
 
@@ -279,7 +282,8 @@ impl Ctx {
             st.cfg.save();
         }
         self.lastfm_push_cfg();
-        let app = self.ui().global::<App>();
+        let ui = self.ui();
+        let app = ui.global::<App>();
         app.set_lastfm_busy(false);
         app.set_lastfm_connected(true);
         app.set_lastfm_on(true);
@@ -297,7 +301,8 @@ impl Ctx {
             st.cfg.save();
         }
         self.lastfm_push_cfg();
-        let app = self.ui().global::<App>();
+        let ui = self.ui();
+        let app = ui.global::<App>();
         app.set_lastfm_connected(false);
         app.set_lastfm_on(false);
         app.set_lastfm_user(SharedString::new());
