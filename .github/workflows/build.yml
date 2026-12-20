@@ -214,13 +214,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          prev=$(gh release view --json tagName --jq .tagName)
-          gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" -f previous_tag_name="$prev" --jq .body > notes.md
-          # Свои коммиты, без PR: заголовок «… (#N)» ставит squash-слияние PR, «X.Y.Z» — коммит версии.
-          gh api "repos/$GH_REPO/compare/$prev...$GITHUB_REF_NAME" --paginate --jq '.commits[]
-            | (.commit.message | split("\n")[0]) as $t
-            | select(($t | test("\\(#[0-9]+\\)")) or ($t | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | not)
-            | "* \($t) by @\(.author.login // .commit.author.name) in \(.html_url)"' > own.md
+          # Первый релиз в форке: предыдущего тега нет, тогда заметки строим по всей ветке.
+          prev=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          if [ -n "$prev" ]; then
+            gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" -f previous_tag_name="$prev" --jq .body > notes.md
+            # Свои коммиты, без PR: заголовок «… (#N)» ставит squash-слияние PR, «X.Y.Z» — коммит версии.
+            gh api "repos/$GH_REPO/compare/$prev...$GITHUB_REF_NAME" --paginate --jq '.commits[]
+              | (.commit.message | split("\n")[0]) as $t
+              | select(($t | test("\\(#[0-9]+\\)")) or ($t | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | not)
+              | "* \($t) by @\(.author.login // .commit.author.name) in \(.html_url)"' > own.md
+          else
+            gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > notes.md
+            : > own.md
+          fi
           python3 - <<'EOF'
           notes = open('notes.md', encoding='utf8').read()
           own = open('own.md', encoding='utf8').read().strip()
