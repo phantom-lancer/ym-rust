@@ -135,7 +135,7 @@ export component AccountMenu inherits Rectangle {
         }
 
         // Вместо «Войдите в аккаунт» — сам аккаунт.
-        Cover { x: 24px; y: 72px; width: 48px; height: 48px; round: true; source: App.avatar; }
+        Cover { x: 24px; y: 72px; width: 48px; height: 48px; round: true; crisp: false; source: App.avatar; }
         Label {
             x: 84px;
             y: 72px;
@@ -621,6 +621,26 @@ export component SettingsPage inherits Rectangle {
                     font-size: 12px;
                     font-weight: 500;
                     color: Theme.controls-color-primary-text-enabled;
+                }
+            }
+            VerticalLayout {
+                spacing: 8px;
+                SettingItem {
+                    title: T.t("Last.fm");
+                    desc: App.lastfm-status != "" ? App.lastfm-status : T.t("Отправлять прослушанное в Last.fm");
+                    toggle: true;
+                    on: App.lastfm-on;
+                    clicked => { App.setting("lastfm"); }
+                }
+                if App.lastfm-connected: SettingItem {
+                    title: T.t("Отключить Last.fm");
+                    desc: App.lastfm-user;
+                    clicked => { App.setting("lastfm-disconnect"); }
+                }
+                if App.lastfm-pending > 0: SettingItem {
+                    title: T.t("Отправить скробблы сейчас");
+                    desc: T.t("Если Last.fm был недоступен, отправка повторится сама");
+                    clicked => { App.setting("lastfm-retry"); }
                 }
             }
             SettingItem {

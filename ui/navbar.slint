@@ -183,15 +183,19 @@ export component Navbar inherits TouchArea {
         border-radius: 21px;
         background: @linear-gradient(135deg, #ff5c4d 0%, #eb469f 35%, #8341ef 70%, #3f68f9 100%);
         Rectangle {
+            x: 2px;
+            y: 2px;
             width: 38px;
             height: 38px;
             border-radius: 19px;
             background: Theme.background-color-primary-enabled-basic;
         }
         Cover {
-            width: profile-ta.has-hover && profile-ta.mouse-x <= 42px ? 35.7px : 34px;
-            height: self.width;
-            animate width { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+            x: 4px;
+            y: 4px;
+            width: 34px;
+            height: 34px;
+            crisp: false;
             round: true;
             source: App.avatar;
         }

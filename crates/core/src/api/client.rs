@@ -379,11 +379,11 @@ impl Api {
         })
     }
 
-    /// Имя для показа и ссылка на аватар 100×100.
+    /// Имя для показа и ссылка на аватар 200×200.
     pub fn about(&self) -> Res<(String, Option<String>)> {
         let v = self.get("/account/about", &[])?;
         let name = s(v.get("publicName")).filter(|n| !n.is_empty()).unwrap_or_else(|| str_of(&v, "login"));
-        let avatar = s(v.get("avatarId")).map(|id| format!("https://avatars.yandex.net/get-yapic/{id}/islands-retina-50"));
+        let avatar = s(v.get("avatarId")).map(|id| format!("https://avatars.yandex.net/get-yapic/{id}/islands-200"));
         Ok((name, avatar))
     }
 

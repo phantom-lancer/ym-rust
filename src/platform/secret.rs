@@ -70,7 +70,12 @@ mod keyring {
     }
 
     fn label(name: &str) -> String {
-        let what = if name == "refresh" { "токен обновления" } else { "токен входа" };
+        let what = match name {
+            "refresh" => "токен обновления",
+            "lastfm_secret" => "секрет приложения Last.fm",
+            "lastfm_session" => "сессия Last.fm",
+            _ => "токен входа",
+        };
         format!("{}: {what}", env!("APP_NAME"))
     }
 

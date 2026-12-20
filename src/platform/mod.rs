@@ -1,6 +1,7 @@
 //! Системный слой десктопа: ОС, хранение токена, SMTC/MPRIS, трей, панель задач и Discord.
 
 pub mod discord;
+pub mod lastfm;
 #[cfg(target_os = "linux")]
 pub mod mpris;
 pub mod secret;
@@ -38,16 +39,23 @@ pub enum MediaEvent {
 /// Фасад системных интеграций десктопа.
 pub struct PlatformHandles {
     discord: Arc<discord::Discord>,
+    lastfm: Arc<lastfm::LastFm>,
 }
 
 impl PlatformHandles {
-    /// Запустить системные фоновые службы (Discord RPC).
-    pub fn spawn(player: &Player, discord_enabled: bool, discord_app_id: String) -> Self {
+    /// Запустить системные фоновые службы (Discord RPC, Last.fm).
+    pub fn spawn(
+        player: &Player,
+        discord_enabled: bool,
+        discord_app_id: String,
+        lastfm_cfg: lastfm::LastFmCfg,
+    ) -> Self {
         let discord = discord::Discord::spawn(
             player.clone(),
             discord::DiscordCfg { enabled: discord_enabled, app_id: discord_app_id },
         );
-        Self { discord }
+        let lastfm = lastfm::LastFm::spawn(player.clone(), lastfm_cfg);
+        Self { discord, lastfm }
     }
 
     /// Текущий статус подключения к Discord.
@@ -58,6 +66,26 @@ impl PlatformHandles {
     /// Включить или выключить Discord Rich Presence на лету.
     pub fn set_discord_enabled(&self, on: bool) {
         self.discord.cfg.lock().unwrap().enabled = on;
+    }
+
+    /// Текущий статус Last.fm (вход, очередь, подключение).
+    pub fn lastfm_status(&self) -> String {
+        self.lastfm.status()
+    }
+
+    /// Сколько скробблов ждёт отправки в Last.fm.
+    pub fn lastfm_pending(&self) -> usize {
+        self.lastfm.pending()
+    }
+
+    /// Применить новые настройки Last.fm (вход, выход, переключатель, свои ключи).
+    pub fn set_lastfm(&self, cfg: lastfm::LastFmCfg) {
+        self.lastfm.set_cfg(cfg);
+    }
+
+    /// Повторить отправку очереди Last.fm прямо сейчас.
+    pub fn retry_lastfm(&self) {
+        self.lastfm.request_flush();
     }
 
     /// Обновить кнопки управления в превью панели задач Windows.

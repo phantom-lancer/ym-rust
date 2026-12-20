@@ -109,6 +109,10 @@ impl Ctx {
         }
         if app.get_page() == Page::Settings {
             app.set_discord_status(self.platform.discord_status().into());
+            app.set_lastfm_pending(self.platform.lastfm_pending() as i32);
+            if !app.get_lastfm_busy() {
+                app.set_lastfm_status(self.platform.lastfm_status().into());
+            }
         }
         if s.status == Status::Ready && self.st.borrow().net.is_none() {
             self.on_ready(&s.uid);
@@ -279,7 +283,7 @@ impl Ctx {
                             app.set_login(name.into());
                             if let Some(url) = avatar {
                                 let w = weak.clone();
-                                c.images.get(&url, 100, move |img| {
+                                c.images.get(&url, 200, move |img| {
                                     if let Some(ui) = w.upgrade() {
                                         ui.global::<App>().set_avatar(img.clone());
                                     }

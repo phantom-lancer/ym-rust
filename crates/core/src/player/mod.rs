@@ -88,7 +88,7 @@ pub struct Shared {
     pub disliked: bool,
     pub loading: bool,
     pub position: f32,
-    pub(super) track_generation: u64,
+    pub track_generation: u64,
     pub(super) seek_request: u64,
     pub duration: f32,
     pub volume: f32,

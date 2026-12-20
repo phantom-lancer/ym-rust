@@ -32,6 +32,25 @@ pub struct Config {
     pub volume: f32,
     pub discord_enabled: bool,
     pub discord_app_id: String,
+    /// Включён ли скробблинг Last.fm (если сессия есть).
+    pub lastfm_enabled: bool,
+    /// Имя пользователя Last.fm, полученное при входе.
+    pub lastfm_username: String,
+    /// Свои ключи API Last.fm; пусто — используются встроенные.
+    pub lastfm_api_key: String,
+    /// Секрет API и ключ сессии Last.fm: в памяти, на диске зашифрованы.
+    #[serde(skip)]
+    pub lastfm_secret: Option<String>,
+    #[serde(skip)]
+    pub lastfm_session: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lastfm_secret_sealed: Option<String>,
+    #[serde(rename = "lastfm_secret", skip_serializing_if = "Option::is_none")]
+    lastfm_secret_plain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lastfm_session_sealed: Option<String>,
+    #[serde(rename = "lastfm_session", skip_serializing_if = "Option::is_none")]
+    lastfm_session_plain: Option<String>,
     /// Версия RS, в которой спрятали карточку доната: в следующей она снова видна.
     pub donate_hidden: String,
     /// system / light / dark
@@ -108,6 +127,15 @@ impl Default for Config {
             volume: 0.6,
             discord_enabled: true,
             discord_app_id: String::new(),
+            lastfm_enabled: false,
+            lastfm_username: String::new(),
+            lastfm_api_key: String::new(),
+            lastfm_secret: None,
+            lastfm_session: None,
+            lastfm_secret_sealed: None,
+            lastfm_secret_plain: None,
+            lastfm_session_sealed: None,
+            lastfm_session_plain: None,
             donate_hidden: String::new(),
             theme: "system".into(),
             quality: 0,
@@ -237,14 +265,32 @@ impl Config {
         let sec = secrets();
         c.token = c.token_sealed.as_deref().and_then(sec.open);
         c.refresh_token = c.refresh_sealed.as_deref().and_then(sec.open);
+        c.lastfm_secret = c.lastfm_secret_sealed.as_deref().and_then(sec.open);
+        c.lastfm_session = c.lastfm_session_sealed.as_deref().and_then(sec.open);
         if c.token.is_none() && c.token_sealed.is_some() {
             log("сохранённый токен не прочитался (другая учётная запись, связка ключей заперта или в ней нет записи?) — нужно войти заново");
         }
+        let mut migrated = false;
         if let Some(plain) = c.token_plain.clone().filter(|t| !t.trim().is_empty()) {
             if c.token.is_none() {
                 c.token = Some(plain.trim().to_string());
             }
-            // Открытый токен с диска убираем сразу.
+            migrated = true;
+        }
+        if let Some(text) = c.lastfm_secret_plain.clone().filter(|t| !t.trim().is_empty()) {
+            if c.lastfm_secret.is_none() {
+                c.lastfm_secret = Some(text.trim().to_string());
+            }
+            migrated = true;
+        }
+        if let Some(text) = c.lastfm_session_plain.clone().filter(|t| !t.trim().is_empty()) {
+            if c.lastfm_session.is_none() {
+                c.lastfm_session = Some(text.trim().to_string());
+            }
+            migrated = true;
+        }
+        // Открытые секреты с диска убираем сразу.
+        if migrated {
             c.save();
         }
         c
@@ -286,8 +332,16 @@ impl Config {
         if let Some(t) = &self.refresh_token {
             disk.refresh_sealed = (sec.seal)("refresh", t);
         }
+        if let Some(t) = &self.lastfm_secret {
+            disk.lastfm_secret_sealed = (sec.seal)("lastfm_secret", t);
+        }
+        if let Some(t) = &self.lastfm_session {
+            disk.lastfm_session_sealed = (sec.seal)("lastfm_session", t);
+        }
         // Спрятать некуда (Linux без связки ключей) — открытым текстом, в файле только для владельца.
         disk.token_plain = if disk.token_sealed.is_none() { self.token.clone() } else { None };
+        disk.lastfm_secret_plain = if disk.lastfm_secret_sealed.is_none() { self.lastfm_secret.clone() } else { None };
+        disk.lastfm_session_plain = if disk.lastfm_session_sealed.is_none() { self.lastfm_session.clone() } else { None };
         if let Ok(s) = serde_json::to_string_pretty(&disk) {
             let path = dir().join("config.json");
             let tmp = dir().join("config.json.tmp");
@@ -309,11 +363,25 @@ impl Config {
         self.refresh_sealed = None;
         (secrets().forget)("refresh");
     }
+
+    /// Отключить Last.fm: ключ сессии больше не нужен.
+    pub fn forget_lastfm_session(&mut self) {
+        self.lastfm_session = None;
+        self.lastfm_session_sealed = None;
+        (secrets().forget)("lastfm_session");
+    }
+
+    /// Забыть свой секрет API Last.fm.
+    pub fn forget_lastfm_secret(&mut self) {
+        self.lastfm_secret = None;
+        self.lastfm_secret_sealed = None;
+        (secrets().forget)("lastfm_secret");
+    }
 }
 
 /// На Linux без связки ключей токен лежит открытым текстом, поэтому файл сразу создаётся
 /// только для владельца, а не получает права после записи.
-fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create(true).truncate(true);

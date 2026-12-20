@@ -313,6 +313,14 @@ export component ClassicSettings inherits Rectangle {
                         on: App.discord-on;
                         clicked => { App.setting("discord"); }
                     }
+                    SwitchItem {
+                        title: T.t("Last.fm");
+                        desc: App.lastfm-status != "" ? App.lastfm-status : T.t("Отправлять прослушанное в Last.fm");
+                        on: App.lastfm-on;
+                        clicked => { App.setting("lastfm"); }
+                    }
+                    if App.lastfm-connected: RoundAction { text: T.t("Отключить Last.fm"); clicked => { App.setting("lastfm-disconnect"); } }
+                    if App.lastfm-pending > 0: RoundAction { text: T.t("Отправить скробблы сейчас"); clicked => { App.setting("lastfm-retry"); } }
                     SwitchItem { title: T.t("Проверять обновления"); desc: App.update-status; on: App.check-updates; clicked => { App.setting("check-updates"); } }
                     if App.update-install-supported: SwitchItem {
                         title: T.t("Только уведомлять об обновлениях");
@@ -427,6 +435,7 @@ export component ClassicProfile inherits Rectangle {
         width: 70px;
         height: 70px;
         round: true;
+        crisp: false;
         background: Classic.placeholder;
         source: App.avatar;
     }

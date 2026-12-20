@@ -212,7 +212,21 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.set_system_frame(cfg.system_frame);
     yamusic_core::api::CLASSIC.store(cfg.skin == "classic", Ordering::Relaxed);
 
-    let platform = PlatformHandles::spawn(&player, cfg.discord_enabled, cfg.discord_app_id.clone());
+    let lastfm_cfg = crate::platform::lastfm::LastFmCfg::from_config(&cfg);
+    let lastfm_status = if cfg.lastfm_session.is_none() {
+        "Войти".to_string()
+    } else if !cfg.lastfm_enabled {
+        "Выключено".to_string()
+    } else if cfg.lastfm_username.is_empty() {
+        "Подключено".to_string()
+    } else {
+        format!("Подключено: {}", cfg.lastfm_username)
+    };
+    app.set_lastfm_connected(cfg.lastfm_session.is_some());
+    app.set_lastfm_on(cfg.lastfm_session.is_some() && cfg.lastfm_enabled);
+    app.set_lastfm_user(cfg.lastfm_username.clone().into());
+    app.set_lastfm_status(lastfm_status.into());
+    let platform = PlatformHandles::spawn(&player, cfg.discord_enabled, cfg.discord_app_id.clone(), lastfm_cfg);
     app.set_discord_on(cfg.discord_enabled);
     app.set_autostart(sys::autostart_enabled());
     app.set_check_updates(cfg.check_updates);

@@ -243,6 +243,6 @@ The UI isn't drawn by eye: colours and sizes are taken from the original's CSS b
 The code is licensed under [GNU GPL 3.0](LICENSE): you can use, change and share it, but a modified
 version you distribute must use the same license and come with source. Copyright © 2026 Spolzer.
 
-The gear in the logo is the Rust logo by the Rust Foundation, licensed under
-[CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/). Yandex fonts, icons and dictionaries are
-not part of the repository: RS reads them from your computer or from music.yandex.ru.
+The application icon is the official Yandex Music icon and belongs to its rights holder. Yandex fonts,
+icons and dictionaries are not part of the repository: RS reads them from your computer or from
+music.yandex.ru.

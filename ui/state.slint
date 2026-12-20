@@ -509,6 +509,13 @@ export global App {
     // Статус «Слушает» в профиле Discord и что с ним сейчас.
     in property <bool> discord-on;
     in property <string> discord-status;
+    // Last.fm: подключён ли аккаунт, включён ли скробблинг, статус и очередь.
+    in property <bool> lastfm-on;
+    in property <bool> lastfm-connected;
+    in property <string> lastfm-user;
+    in property <string> lastfm-status;
+    in property <bool> lastfm-busy;
+    in property <int> lastfm-pending;
     // Запуск вместе с Windows (сразу в трее).
     in property <bool> autostart;
     // На Linux нет трея и словарей официального клиента.

@@ -444,15 +444,19 @@ export component Shimmer inherits Rectangle {
 // без сглаживания: вид тот же, а билинейной выборки на каждом кадре нет. Иначе — сглаживание.
 export component Pic inherits Image {
     image-fit: cover;
+    // Круглые аватарки не рисуем «пиксельными»: на дробном масштабе это заметно.
+    in property <bool> crisp: true;
     right-clicked => { App.image-menu(self.source); }
     property <float> ratio: max(self.width / 1px * App.dpr / max(1, self.source.width), self.height / 1px * App.dpr / max(1, self.source.height));
-    image-rendering: self.ratio > 0.98 && self.ratio < 1.02 ? pixelated : smooth;
+    image-rendering: root.crisp && self.ratio > 0.98 && self.ratio < 1.02 ? pixelated : smooth;
 }
 
 export component Cover inherits Rectangle {
     in property <image> source;
     in property <length> radius: Theme.radius-size-m;
     in property <bool> round;
+    // false — всегда сглаживать (аватарки).
+    in property <bool> crisp: true;
     // Прозрачность картинки без слоя: opacity на самой Cover в Skia стоит отдельного слоя.
     in property <float> alpha: 1;
     border-radius: round ? self.width / 2 : radius;
@@ -463,6 +467,7 @@ export component Cover inherits Rectangle {
         width: parent.width;
         height: parent.height;
         source: root.source;
+        crisp: root.crisp;
         opacity: root.alpha;
     }
 }
