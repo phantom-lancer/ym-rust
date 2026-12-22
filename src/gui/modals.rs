@@ -146,6 +146,8 @@ impl Ctx {
             st.cfg.save();
             st.net = None;
             st.started = false;
+            st.plus_warned = false;
+            st.likes_private = false;
             st.uid.clear();
             st.collection.pins.clear();
             st.collection.liked_playlists.clear();
@@ -550,14 +552,26 @@ impl Ctx {
         let api = net.api.clone();
         let dir = music_dir(&self.st.borrow().cfg);
         let flac = self.st.borrow().cfg.download_flac;
+        let tid = t.id.clone();
+        self.set_track_dl_state(&tid, 2);
         self.toast(format!("Скачиваем «{}»", t.title));
+        self.warn_no_plus();
         std::thread::spawn(move || {
             let vendor = concat!("yamusic-rs ", env!("CARGO_PKG_VERSION"));
             match save_track(&api, &dir, &t, Naming::Plain, flac, vendor, &AtomicBool::new(false)) {
                 Ok(p) => {
-                    let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.toast_saved(&p)));
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_ctx(|c| {
+                            c.set_track_dl_state(&tid, 1);
+                            c.toast_saved(&p);
+                        })
+                    });
                 }
-                Err(e) => net.say(format!("Не удалось скачать: {e}")),
+                Err(e) => {
+                    let saved = saved_already(&dir, &t, Naming::Plain);
+                    let _ = slint::invoke_from_event_loop(move || with_ctx(|c| c.set_track_dl_state(&tid, i32::from(saved))));
+                    net.say(format!("Не удалось скачать: {e}"));
+                }
             }
         });
     }
@@ -573,6 +587,10 @@ impl Ctx {
         if tracks.is_empty() {
             return;
         }
+        if let Some(stop) = self.st.borrow().download_stop() {
+            stop.store(true, Ordering::Relaxed);
+            return;
+        }
         if self.st.borrow().list.download.is_some() {
             self.toast("Скачивание уже идёт");
             return;
@@ -580,33 +598,80 @@ impl Ctx {
         let Some(net) = self.st.borrow().net.clone() else { return };
         let stop = Arc::new(AtomicBool::new(false));
         let Some(list_key) = self.st.borrow().list.key.clone() else { return };
-        self.st.borrow_mut().list.download = Some(ListDownload { list_key: ListDownload::key(&net.uid, &list_key), uid: net.uid.clone(), stop: stop.clone() });
-        self.toast(format!("Скачиваем {}", tracks_word(tracks.len() as u64)));
+        let total = tracks.len();
+        self.st.borrow_mut().list.download = Some(ListDownload {
+            list_key: ListDownload::key(&net.uid, &list_key),
+            uid: net.uid.clone(),
+            stop: stop.clone(),
+            done: 0,
+            total,
+            active_id: None,
+        });
+        self.sync_list_download();
+        self.toast(format!("Скачиваем {}", tracks_word(total as u64)));
+        self.warn_no_plus();
         let api = net.api.clone();
         let dir = music_dir(&self.st.borrow().cfg).join(folder);
         let flac = self.st.borrow().cfg.download_flac;
+        let report = |done: usize, active: Option<String>, mark: Option<(String, i32)>| {
+            let _ = slint::invoke_from_event_loop(move || {
+                with_ctx(|c| {
+                    let same = {
+                        let mut st = c.st.borrow_mut();
+                        let same = st.list.download.as_ref().is_some_and(|d| d.matches(&st.uid, st.list.key.as_deref()));
+                        if let Some(d) = &mut st.list.download {
+                            d.done = done;
+                            d.active_id = active.clone();
+                        }
+                        same
+                    };
+                    if same {
+                        c.sync_list_download();
+                        if let Some((id, state)) = mark {
+                            c.set_track_dl_state(&id, state);
+                        }
+                        if let Some(id) = active {
+                            c.set_track_dl_state(&id, 2);
+                        }
+                    }
+                })
+            });
+        };
         std::thread::spawn(move || {
-            let total = tracks.len();
-            let (mut ok, mut failed) = (0, 0);
-            for (i, t) in tracks.iter().enumerate() {
+            let (mut ok, mut failed, mut last_pct) = (0usize, 0usize, 0usize);
+            for t in &tracks {
                 if stop.load(Ordering::Relaxed) {
                     break;
                 }
                 if saved_already(&dir, t, naming) {
                     ok += 1;
+                    let done = ok + failed;
+                    let pct = done * 100 / total;
+                    if pct != last_pct {
+                        last_pct = pct;
+                        report(done, None, Some((t.id.clone(), 1)));
+                    }
                     continue;
                 }
-                match save_track(&api, &dir, t, naming, flac, concat!("yamusic-rs ", env!("CARGO_PKG_VERSION")), &stop) {
-                    Ok(_) => ok += 1,
-                    Err(_) if stop.load(Ordering::Relaxed) => break,
+                report(ok + failed, Some(t.id.clone()), None);
+                let mark = match save_track(&api, &dir, t, naming, flac, concat!("yamusic-rs ", env!("CARGO_PKG_VERSION")), &stop) {
+                    Ok(_) => {
+                        ok += 1;
+                        1
+                    }
+                    Err(_) if stop.load(Ordering::Relaxed) => {
+                        report(ok + failed, None, Some((t.id.clone(), 0)));
+                        break;
+                    }
                     Err(e) => {
                         failed += 1;
                         log(format!("скачивание {}: {e}", t.id));
+                        0
                     }
-                }
-                if (i + 1) % 10 == 0 && i + 1 < total {
-                    net.say(format!("Скачано {} из {total}", i + 1));
-                }
+                };
+                let done = ok + failed;
+                last_pct = done * 100 / total;
+                report(done, None, Some((t.id.clone(), mark)));
             }
             net.say(if stop.load(Ordering::Relaxed) {
                 format!("Скачивание отменено, скачано {ok} из {total}: {}", dir.display())
@@ -615,7 +680,22 @@ impl Ctx {
             } else {
                 format!("Скачано {ok} из {total}, не удалось {failed}: {}", dir.display())
             });
-            let _ = slint::invoke_from_event_loop(|| with_ctx(|c| c.st.borrow_mut().list.download = None));
+            let _ = slint::invoke_from_event_loop(|| {
+                with_ctx(|c| {
+                    let (same, active) = {
+                        let mut st = c.st.borrow_mut();
+                        let same = st.list.download.as_ref().is_some_and(|d| d.matches(&st.uid, st.list.key.as_deref()));
+                        let active = st.list.download.take().and_then(|d| d.active_id);
+                        (same, active)
+                    };
+                    if same {
+                        if let Some(id) = active {
+                            c.set_track_dl_state(&id, 0);
+                        }
+                    }
+                    c.sync_list_download();
+                })
+            });
         });
     }
 }
@@ -645,7 +725,8 @@ pub(super) fn bind(app: &App) {
 #[cfg(test)]
 #[test]
 fn download_cancellation_belongs_to_the_selected_list() {
-    let job = ListDownload { uid: "10".into(), list_key: "playlist:10:7".into(), stop: Arc::default() };
+    let job = ListDownload { uid: "10".into(), list_key: "playlist:10:7".into(), stop: Arc::default(), done: 3, total: 4, active_id: None };
+    assert_eq!(job.pct(), 75);
     // У плейлистов разных владельцев могут совпадать и название, и номер.
     assert!(job.stop_for("10", Some("playlist:20:7")).is_none());
     assert!(job.stop_for("10", Some("album:7")).is_none());

@@ -73,6 +73,13 @@ export struct ArtistCard {
     liked: bool,
 }
 
+/// Устройство из Ynison в шторке выбора.
+export struct DeviceRow {
+    title: string,
+    subtitle: string,
+    active: bool,
+}
+
 /// Что играет и всё, что показывают плеер, шторки и экран волны.
 export global Now {
     in property <Icons> icons;
@@ -137,10 +144,15 @@ export global Now {
     callback open-artist(int);
     callback open-album();
     callback open-source();
-    callback open-playlists();
     // Что играет вместо обычной волны: плейлист, альбом, вайб. Пусто — обычная волна.
     in property <string> pill;
     callback back-to-wave();
+    in property <[DeviceRow]> devices;
+    in property <bool> devices-loading;
+    in property <string> devices-hint;
+    in property <bool> remote-device-active;
+    callback load-devices();
+    callback select-device(int);
 }
 
 export component IconButton inherits Rectangle {
@@ -176,11 +188,12 @@ export component SkipIcon inherits Path {
 
 /// Иконка «Слушать на устройстве»: экран и колонка.
 export component DeviceIcon inherits Path {
+    in property <color> tint: #ffffffe6;
     width: 24px;
     height: 24px;
     viewbox-width: 24;
     viewbox-height: 24;
-    stroke: #ffffffe6;
+    stroke: root.tint;
     stroke-width: 1.8px;
     commands: "M11 16H5.5A1.5 1.5 0 0 1 4 14.5v-9A1.5 1.5 0 0 1 5.5 4h12A1.5 1.5 0 0 1 19 5.5V8 M4 20h7 M14 12.5c0-1 1.6-1.6 3.5-1.6s3.5.6 3.5 1.6v6.5c0 1-1.6 1.6-3.5 1.6S14 20 14 19z M14 12.5c0 1 1.6 1.6 3.5 1.6s3.5-.6 3.5-1.6";
 }

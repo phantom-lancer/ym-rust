@@ -1418,8 +1418,6 @@ dependencies = [
 [[package]]
 name = "i-slint-renderer-skia"
 version = "1.19.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cfe63a57dc99c4a502b5cd805458380a98bcd30c80b21260d40597026fea11b"
 dependencies = [
  "bytemuck",
  "cfg_aliases",
@@ -4673,7 +4671,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "yamusic-core"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4693,7 +4691,7 @@ dependencies = [
 
 [[package]]
 name = "yamusic-rs-android"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "chrono",
  "glow 0.16.0",

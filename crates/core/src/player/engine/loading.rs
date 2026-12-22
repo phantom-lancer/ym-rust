@@ -7,7 +7,7 @@ use crate::api::{Api, Res, StreamUrl, Track};
 use crate::audio::decode::Decoded;
 use crate::audio::stream::Buf;
 use crate::config::log;
-use crate::player::{Audio, Cmd, Msg, PrefetchKey};
+use crate::player::{Audio, Msg, PrefetchKey};
 
 use super::Engine;
 
@@ -35,6 +35,7 @@ impl Engine {
     pub(super) fn start_current(&mut self) {
         self.gen += 1;
         self.loaded = false;
+        self.ynison.seek_due = None;
         self.wave.listen = None;
         self.current_buf = None;
         let Some(t) = self.q.current.clone() else { return };
@@ -100,40 +101,45 @@ impl Engine {
 
     pub(super) fn play_loaded(&mut self, (buf, src, format): Audio) {
         let Some(t) = self.q.current.clone() else { return };
-        if !self.ensure_audio() {
-            self.error("Не найдено аудиоустройство");
-            self.sh().loading = false;
-            return;
-        }
-        let fade_in = std::mem::take(&mut self.fade_in);
-        let src = self.source(src, fade_in);
-        let vol = self.gain();
         let paused = self.paused;
-        if let Some(sink) = self.sink() {
-            sink.clear();
-            sink.set_volume(vol);
-            sink.append(src);
-            if paused {
-                sink.pause()
-            } else {
-                sink.play()
+        if !paused || self.audio.is_some() {
+            if !self.ensure_audio() {
+                self.error("Не найдено аудиоустройство");
+                self.sh().loading = false;
+                return;
             }
+            let fade_in = std::mem::take(&mut self.fade_in);
+            let src = self.source(src, fade_in);
+            if let Some(sink) = self.track_sink() {
+                sink.append(src);
+                if !paused {
+                    sink.play();
+                }
+            }
+            self.held_pos = None;
+        } else {
+            self.fade_in = std::time::Duration::ZERO;
+            self.held_pos = Some(0.0);
         }
         self.current_buf = Some(buf);
         self.sh().format = format;
         self.loaded = true;
-        self.held_pos = None;
         self.sh().loading = false;
         if let Some(l) = self.wave.listen.as_mut().filter(|_| !paused) {
             l.go();
         }
         self.wave.remember_wave(&self.q.source, &self.uid, &t, &self.bg);
         self.progress_at = Instant::now();
-        let resume = self.resume_at.take().filter(|(id, pos)| *id == t.id && *pos > 1.0).map(|(_, pos)| pos);
+        let resume = self.resume_at.take().filter(|(id, _)| *id == t.id).map(|(_, pos)| pos);
         if let Some(pos) = resume.or_else(|| self.progress_of(&t)) {
-            self.cmd(Cmd::Seek(pos));
+            if pos > 0.0 {
+                self.seek_to(pos);
+            }
         }
-        self.publish_soon();
+        let remote = self.ynison.remote_load.take() == Some(self.gen);
+        if !remote || self.ynison.session.is_none() {
+            self.publish_start();
+        }
         self.prefetch_next();
     }
 
@@ -148,6 +154,7 @@ impl Engine {
             self.play_from_queue();
         } else {
             self.sh().loading = false;
+            self.release_output();
         }
     }
 }

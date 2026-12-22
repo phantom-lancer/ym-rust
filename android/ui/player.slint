@@ -1,7 +1,7 @@
 // Полный плеер, как в мобильном клиенте: обложка или текст, кнопки, исполнитель, похожие
 // треки, плейлисты, таймер и звук. Координаты в dp сняты с оригинала на экране 411 dp.
 
-import { Now, IconButton, SkipIcon, DeviceIcon, CollapseIcon, Cover, TrackRow, T } from "common.slint";
+import { Now, Row, IconButton, SkipIcon, DeviceIcon, CollapseIcon, Cover, TrackRow, T } from "common.slint";
 
 /// Кнопка 72×48 под плеером: повтор, текст, таймер, звук.
 component PillButton inherits Rectangle {
@@ -82,34 +82,60 @@ export component MiniPlayer inherits Rectangle {
         width: parent.width * clamp(Now.progress, 0, 1);
         background: #ffffff1a;
     }
-    TouchArea {
-        clicked => { root.clicked(); }
+    swipe := TouchArea {
+        property <length> shift: self.pressed ? self.mouse-x - self.pressed-x : 0px;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && abs(self.mouse-x - self.pressed-x) > abs(self.mouse-y - self.pressed-y) {
+                if self.mouse-x - self.pressed-x < -56px {
+                    Now.next();
+                } else if self.mouse-x - self.pressed-x > 56px {
+                    Now.prev();
+                }
+            }
+        }
+        clicked => {
+            if abs(self.mouse-x - self.pressed-x) <= 56px {
+                root.clicked();
+            }
+        }
     }
-    Cover {
-        x: 8px;
-        y: 8px;
-        width: 40px;
-        height: 40px;
-        source: Now.cover;
-    }
-    Text {
-        x: 56px;
-        y: 8.8px;
-        width: parent.width - 56px - 96px;
-        text: Now.title;
-        color: #fff;
-        font-size: 17px;
-        font-weight: 500;
-        overflow: elide;
-    }
-    Text {
-        x: 56px;
-        y: 30.9px;
-        width: parent.width - 56px - 96px;
-        text: Now.artists;
-        color: #ffffff80;
-        font-size: 14px;
-        overflow: elide;
+    Rectangle {
+        x: 0;
+        width: parent.width - 96px;
+        height: parent.height;
+        clip: true;
+        Rectangle {
+            x: swipe.shift;
+            animate x { duration: swipe.pressed ? 0ms : 200ms; }
+            width: parent.width;
+            height: parent.height;
+            Cover {
+                x: 8px;
+                y: 8px;
+                width: 40px;
+                height: 40px;
+                source: Now.cover;
+            }
+            Text {
+                x: 56px;
+                y: 8.8px;
+                width: parent.width - 56px;
+                text: Now.title;
+                color: #fff;
+                font-size: 17px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            Text {
+                x: 56px;
+                y: 30.9px;
+                width: parent.width - 56px;
+                text: Now.artists;
+                color: #ffffff80;
+                font-size: 14px;
+                overflow: elide;
+            }
+        }
     }
     IconButton {
         x: parent.width - 90px;
@@ -138,13 +164,10 @@ export component Player inherits Rectangle {
     // Лента в самом верху: свайп вниз сворачивает плеер, а не листает.
     out property <bool> at-top: flick.content-y >= 0 && !root.lyrics-full && !root.queue-open;
     callback open-menu();
+    callback open-pick();
     callback open-timer();
     callback open-quality();
-
-    /// Пролистать к «Добавить в плейлист».
-    public function show-playlists() {
-        flick.content-y = min(0, -(root.playlists-y - 100px));
-    }
+    callback open-devices();
 
     // Ширина обложки и низ обложки: от него отсчитано всё, что ниже.
     property <length> side: 28px;
@@ -163,8 +186,9 @@ export component Player inherits Rectangle {
     property <length> card-h: root.split ? 340px : 422px;
     property <length> card-w: root.split ? 320px : root.w;
     property <length> similar-y: root.card-y + (Now.artist-cards.length > 0 ? root.card-h + 32px : 0);
+    property <int> playlist-preview: min(3, Now.playlists.length);
     property <length> playlists-y: root.similar-y + (Now.similar.length > 0 ? 64.4px + Now.similar.length * 76.6px + 21px : 0);
-    property <length> buttons-y: root.playlists-y + (Now.playlists.length > 0 ? 74.3px + Now.playlists.length * 96px + 3px : 0);
+    property <length> buttons-y: root.playlists-y + (root.playlist-preview > 0 ? 74.3px + root.playlist-preview * 96px + 3px : 0);
     // Плеер уехал вверх вместе с кнопками: внизу появляется плашка.
     property <bool> mini: flick.content-y < -(root.base + 210px);
 
@@ -177,42 +201,62 @@ export component Player inherits Rectangle {
     background: Now.bg;
     TouchArea { }
 
-    flick := Flickable {
+    // Обложку листают вбок: перехват выше Flickable, чтобы вертикальный скролл не обрывал свайп.
+    flip := SwipeGestureHandler {
         width: root.width;
         height: root.height;
-        content-width: self.width;
-        content-height: root.buttons-y + 48px + 140px;
+        enabled: !root.lyrics-full && !root.queue-open && (!Now.lyrics-mode || !Now.has-lyrics);
+        property <length> cover-x: (root.width - root.body-width) / 2 + root.side;
+        property <length> cover-y: root.art-y + flick.content-y;
+        property <bool> on-cover: self.pressed-position.x >= self.cover-x
+            && self.pressed-position.x <= self.cover-x + root.art-size
+            && self.pressed-position.y >= max(root.header-y + 48px, self.cover-y)
+            && self.pressed-position.y <= self.cover-y + root.art-size;
+        property <length> shift: self.swiping ? self.current-position.x - self.pressed-position.x : 0px;
+        handle-swipe-left: self.on-cover;
+        handle-swipe-right: self.on-cover;
+        swiped => {
+            if self.current-position.x - self.pressed-position.x < -56px {
+                Now.next();
+            } else if self.current-position.x - self.pressed-position.x > 56px {
+                Now.prev();
+            }
+        }
 
-        body := Rectangle {
-            x: (flick.width - self.width) / 2;
-            y: 0px;
-            width: root.body-width;
-            height: flick.content-height;
+        flick := Flickable {
+            width: root.width;
+            height: root.height;
+            content-width: self.width;
+            content-height: root.buttons-y + 48px + 140px;
 
-            // Обложку листают вбок: влево следующий трек, вправо предыдущий.
-            if !Now.lyrics-mode || !Now.has-lyrics: flip := SwipeGestureHandler {
-                property <length> shift: self.swiping ? self.current-position.x - self.pressed-position.x : 0px;
-                x: root.side;
-                y: root.art-y;
-                width: root.art-size;
-                height: root.art-size;
-                handle-swipe-left: true;
-                handle-swipe-right: true;
-                swiped => {
-                    if self.current-position.x - self.pressed-position.x < -80px {
-                        Now.next();
-                    } else if self.current-position.x - self.pressed-position.x > 80px {
-                        Now.prev();
-                    }
-                }
-                Cover {
-                    x: flip.shift;
+            body := Rectangle {
+                x: (flick.width - self.width) / 2;
+                y: 0px;
+                width: root.body-width;
+                height: flick.content-height;
+
+                if !Now.lyrics-mode || !Now.has-lyrics: Cover {
+                    x: root.side + flip.shift;
+                    y: root.art-y;
+                    width: root.art-size;
+                    height: root.art-size;
                     animate x { duration: flip.swiping ? 0ms : 200ms; }
                     opacity: 1 - min(0.6, abs(flip.shift) / root.art-size);
                     source: Now.cover-big;
                     radius: 12px;
+                    // Быстрый свайп короче задержки EdgeSwipeGuard: TouchArea ловит up сразу после replay.
+                    TouchArea {
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.up && !flip.swiping && abs(self.mouse-x - self.pressed-x) > abs(self.mouse-y - self.pressed-y) {
+                                if self.mouse-x - self.pressed-x < -56px {
+                                    Now.next();
+                                } else if self.mouse-x - self.pressed-x > 56px {
+                                    Now.prev();
+                                }
+                            }
+                        }
+                    }
                 }
-            }
             if Now.lyrics-mode && Now.has-lyrics: Rectangle {
                 x: root.side;
                 y: root.art-y;
@@ -628,17 +672,14 @@ export component Player inherits Rectangle {
                 clicked => { Now.play-similar(i); }
             }
 
-            if Now.playlists.length > 0: TouchArea {
+            if root.playlist-preview > 0: TouchArea {
                 x: root.side;
                 y: root.playlists-y;
-                width: 280px;
-                height: 29.3px;
-                clicked => {
-                    root.open = false;
-                    Now.open-playlists();
-                }
+                width: body.width - 2 * root.side;
+                height: 36px;
+                clicked => { root.open-pick(); }
             }
-            if Now.playlists.length > 0: HorizontalLayout {
+            if root.playlist-preview > 0: HorizontalLayout {
                 x: root.side;
                 y: root.playlists-y;
                 height: 29.3px;
@@ -659,7 +700,8 @@ export component Player inherits Rectangle {
                     colorize: #fff;
                 }
             }
-            for row[i] in Now.playlists: Rectangle {
+            for i in root.playlist-preview: Rectangle {
+                property <Row> item: Now.playlists[i];
                 y: root.playlists-y + 74.3px - 21px + i * 96px;
                 width: body.width;
                 height: 80px;
@@ -667,13 +709,13 @@ export component Player inherits Rectangle {
                     x: root.side;
                     width: 80px;
                     height: 80px;
-                    source: row.cover;
+                    source: item.cover;
                 }
                 Text {
                     x: 120.4px;
                     y: 21px;
                     width: 227px;
-                    text: row.title;
+                    text: item.title;
                     color: #fff;
                     font-size: 17px;
                     font-weight: 500;
@@ -683,7 +725,7 @@ export component Player inherits Rectangle {
                     x: 120.4px;
                     y: 43.1px;
                     width: 227px;
-                    text: row.subtitle;
+                    text: item.subtitle;
                     color: #ffffff80;
                     font-size: 14px;
                 }
@@ -711,6 +753,7 @@ export component Player inherits Rectangle {
                 icon-size: 24px;
                 clicked => { root.open-quality(); }
             }
+        }
         }
     }
 
@@ -895,6 +938,9 @@ export component Player inherits Rectangle {
         width: 48px;
         height: 48px;
         DeviceIcon { }
+        TouchArea {
+            clicked => { root.open-devices(); }
+        }
     }
     IconButton {
         x: root.width - 47.8px;

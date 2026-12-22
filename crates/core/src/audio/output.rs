@@ -90,7 +90,10 @@ fn fill<T: SizedSample + FromSample<f32>>(data: &mut [T], mixer: &mut DynamicMix
 }
 
 pub struct Output {
+    #[cfg(not(test))]
     _stream: cpal::Stream,
+    #[cfg(test)]
+    _stream: Option<cpal::Stream>,
     mixer: Arc<DynamicMixerController<f32>>,
     sample_rate: u32,
     broken: Arc<AtomicBool>,
@@ -163,7 +166,17 @@ impl Output {
         .map_err(StreamError::BuildStreamError)?;
         stream.play().map_err(StreamError::PlayStreamError)?;
         TAP.rate.store(sample_rate, Ordering::Relaxed);
+        #[cfg(test)]
+        let stream = Some(stream);
         Ok(Output { _stream: stream, mixer, sample_rate, broken })
+    }
+
+    /// Микшер без звуковой карты. Тест сам решает, когда читать первые сэмплы.
+    #[cfg(test)]
+    pub(crate) fn for_test() -> (Self, DynamicMixer<f32>) {
+        let sample_rate = 44100;
+        let (mixer, samples) = dynamic_mixer::mixer(2, sample_rate);
+        (Self { _stream: None, mixer, sample_rate, broken: Arc::default() }, samples)
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -298,4 +311,33 @@ fn peak_hold_rounds_overs_instead_of_sitting_on_the_i16_rail() {
     let sample = |s: f32| (hold_peak(s) * 32768.0) as i16;
     assert!(sample(1.0) < sample(1.2));
     assert_eq!(sample(-1.2), -sample(1.2));
+}
+
+/// Сколько потоков воспроизведения PipeWire держит за этим процессом.
+#[cfg(test)]
+pub(crate) fn our_playback_streams() -> Option<usize> {
+    let out = std::process::Command::new("pw-dump").output().ok()?;
+    let nodes: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let pid = std::process::id().to_string();
+    Some(nodes.as_array()?.iter().filter(|node| {
+        let props = &node["info"]["props"];
+        props["application.process.id"].as_str() == Some(pid.as_str())
+            || props["application.process.id"].as_u64() == Some(std::process::id() as u64)
+    }).count())
+}
+
+#[cfg(test)]
+#[test]
+fn dropping_the_output_releases_the_device() {
+    use rodio::cpal::traits::HostTrait;
+    let Some(dev) = cpal::default_host().default_output_device() else { return };
+    let Some(before) = our_playback_streams() else { return };
+    let Ok(out) = Output::open(&dev) else { return };
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let during = our_playback_streams().expect("pw-dump");
+    drop(out);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let after = our_playback_streams().expect("pw-dump");
+    assert!(during > before, "выход не открылся: было {before}, стало {during}");
+    assert_eq!(after, before, "после закрытия поток PipeWire остался: {after}");
 }

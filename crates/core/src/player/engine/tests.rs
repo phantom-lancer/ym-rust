@@ -192,10 +192,12 @@ fn enqueued_list_keeps_its_order() {
 fn closing_while_restored_track_loads_keeps_ynison_position() {
     let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
     let track = crate::api::parse_track(&serde_json::json!({"id": 7, "title": "Track", "durationMs": 120000})).unwrap();
-    engine.apply_resume(Resume { source: Source::Wave, tracks: vec![track], index: 0, position: 37.5 });
+    engine.apply_resume(Resume {
+        source: Source::Wave, tracks: vec![track], index: 0, position: 37.5, repeat: Repeat::Off, order: None,
+    });
     assert!(!engine.loaded);
     let now = engine.ynison_now().unwrap();
-    assert_eq!(now.progress_ms, 37_500);
+    assert_eq!(now.playback.progress_ms, 37_500);
 }
 
 #[test]
@@ -319,6 +321,26 @@ fn explicit_filter_survives_repeat_and_previous() {
     assert_eq!(resumed.as_deref(), Some("1"));
     assert_eq!(repeated.as_deref(), Some("2"));
     assert_eq!(previous_track, "2");
+}
+
+#[test]
+fn pause_releases_the_playback_stream() {
+    let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let Some(before) = crate::audio::output::our_playback_streams() else { return };
+    if !engine.ensure_audio() {
+        return;
+    }
+    engine.loaded = true;
+    engine.paused = false;
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let during = crate::audio::output::our_playback_streams().expect("pw-dump");
+    engine.cmd(Cmd::PlayPause);
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let after = crate::audio::output::our_playback_streams().expect("pw-dump");
+    assert!(during > before, "выход не открылся: было {before}, стало {during}");
+    assert!(engine.audio.is_none(), "пауза оставила звуковую карту открытой");
+    assert!(engine.held_pos.is_some(), "пауза не запомнила позицию");
+    assert_eq!(after, before, "после паузы поток PipeWire остался: {after}");
 }
 
 #[test]

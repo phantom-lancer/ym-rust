@@ -1,6 +1,6 @@
 // Шторки плеера на светлом фоне: меню трека, настройки звука, таймер сна.
 
-import { Now, Sheet, Cover, QualityOption, T } from "common.slint";
+import { Now, Sheet, Cover, QualityOption, DeviceIcon, T } from "common.slint";
 import { Pages } from "pages.slint";
 
 component MenuItem inherits Rectangle {
@@ -243,7 +243,7 @@ export component TrackSheet inherits Sheet {
 /// Выбор плейлиста для трека из меню.
 export component PickSheet inherits Sheet {
     open <=> Pages.pick-open;
-    panel-height: min(root.height * 0.7, 88px + Now.playlists.length * 72px);
+    panel-height: 100px + max(1, Now.playlists.length) * 72px;
     Text {
         x: 16px;
         y: 30px;
@@ -252,44 +252,46 @@ export component PickSheet inherits Sheet {
         font-size: 22px;
         font-weight: 700;
     }
-    Flickable {
-        y: 76px;
-        height: root.panel-height - 76px;
-        content-height: Now.playlists.length * 72px;
-        for row[i] in Now.playlists: Rectangle {
-            y: i * 72px;
-            height: 72px;
-            Cover {
-                x: 16px;
-                y: 8px;
-                width: 56px;
-                height: 56px;
-                source: row.cover;
-            }
-            Text {
-                x: 84px;
-                y: 16px;
-                width: parent.width - 100px;
-                text: row.title;
-                color: T.fg;
-                font-size: 17px;
-                font-weight: 500;
-                overflow: elide;
-            }
-            Text {
-                x: 84px;
-                y: 40px;
-                width: parent.width - 100px;
-                text: row.subtitle;
-                color: T.fg.with-alpha(0.55);
-                font-size: 14px;
-                overflow: elide;
-            }
-            TouchArea {
-                clicked => {
-                    root.open = false;
-                    Pages.pick(i);
-                }
+    if Now.playlists.length == 0: Text {
+        x: 16px;
+        y: 84px;
+        text: "Нет плейлистов";
+        color: T.fg.with-alpha(0.55);
+        font-size: 16px;
+    }
+    for row[i] in Now.playlists: Rectangle {
+        y: 76px + i * 72px;
+        height: 72px;
+        Cover {
+            x: 16px;
+            y: 8px;
+            width: 56px;
+            height: 56px;
+            source: row.cover;
+        }
+        Text {
+            x: 84px;
+            y: 16px;
+            width: parent.width - 100px;
+            text: row.title;
+            color: T.fg;
+            font-size: 17px;
+            font-weight: 500;
+            overflow: elide;
+        }
+        Text {
+            x: 84px;
+            y: 40px;
+            width: parent.width - 100px;
+            text: row.subtitle;
+            color: T.fg.with-alpha(0.55);
+            font-size: 14px;
+            overflow: elide;
+        }
+        TouchArea {
+            clicked => {
+                root.open = false;
+                Pages.pick(i);
             }
         }
     }
@@ -393,7 +395,6 @@ export component ArtistsSheet inherits Sheet {
 
 export component MenuSheet inherits Sheet {
     callback lyrics();
-    callback playlists();
     panel-height: 764px;
 
     Cover {
@@ -534,7 +535,7 @@ export component MenuSheet inherits Sheet {
         text: "Добавить в плейлист";
         clicked => {
             root.open = false;
-            root.playlists();
+            Pages.pick-current();
         }
     }
     if Now.has-lyrics: MenuItem {
@@ -682,6 +683,108 @@ export component QualitySheet inherits Sheet {
     }
 }
 
+component DeviceItem inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    in property <bool> active;
+    callback clicked();
+    height: 64px;
+    DeviceIcon {
+        x: 16px;
+        y: 20px;
+        tint: T.fg.with-alpha(0.85);
+    }
+    Text {
+        x: 52px;
+        y: 12px;
+        width: max(0px, parent.width - 96px);
+        text: root.title;
+        color: T.fg;
+        font-size: 16px;
+        font-weight: 500;
+        overflow: elide;
+    }
+    Text {
+        x: 52px;
+        y: 34px;
+        width: max(0px, parent.width - 96px);
+        text: root.subtitle;
+        color: T.fg.with-alpha(0.55);
+        font-size: 13px;
+        overflow: elide;
+    }
+    if root.active: Image {
+        x: parent.width - 40px;
+        y: 20px;
+        width: 24px;
+        height: 24px;
+        source: Now.icons.check;
+        colorize: T.fg;
+    }
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+/// Выбор активного устройства воспроизведения через Ynison.
+export component DevicesSheet inherits Sheet {
+    panel-height: Now.devices.length == 0 ? 236px : 176px + Now.devices.length * 65px;
+    Text {
+        y: 30px;
+        width: parent.width;
+        text: "Слушать на устройстве";
+        color: T.fg;
+        font-family: "YS Music Headline";
+        font-weight: 700;
+        font-size: 22px;
+        horizontal-alignment: center;
+    }
+    Rectangle {
+        x: 12px;
+        y: 80px;
+        width: parent.width - 24px;
+        height: 64px + Now.devices.length * 65px;
+        border-radius: 12px;
+        background: T.fg.with-alpha(0.06);
+        VerticalLayout {
+            DeviceItem {
+                title: "Этот телефон";
+                subtitle: "Текущее устройство";
+                active: !Now.remote-device-active;
+                clicked => {
+                    root.open = false;
+                    Now.select-device(-1);
+                }
+            }
+            for dev[i] in Now.devices: VerticalLayout {
+                Rectangle {
+                    height: 1px;
+                    background: T.fg.with-alpha(0.08);
+                }
+                DeviceItem {
+                    title: dev.title;
+                    subtitle: dev.subtitle;
+                    active: dev.active;
+                    clicked => {
+                        root.open = false;
+                        Now.select-device(i);
+                    }
+                }
+            }
+        }
+    }
+    if Now.devices.length == 0: Text {
+        x: 20px;
+        y: 158px;
+        width: parent.width - 40px;
+        text: Now.devices-loading ? "Ищем устройства…" : Now.devices-hint;
+        color: T.fg.with-alpha(0.55);
+        font-size: 14px;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+    }
+}
+
 export component TimerSheet inherits Sheet {
     in-out property <int> minutes: 30;
     in-out property <bool> end-of-track;
@@ -689,8 +792,18 @@ export component TimerSheet inherits Sheet {
     property <length> cx: self.width / 2;
     property <length> cy: 325.8px;
     property <length> r: 132px;
-    property <float> turn: min(root.minutes, 59.99) / 60;
+    property <int> max-minutes: 240;
+    property <int> rem: root.minutes - Math.floor(root.minutes / 60) * 60;
+    property <float> turn: (root.minutes > 0 && root.rem == 0 ? 59.99 : root.rem) / 60;
+    property <float> knob: root.rem / 60;
+    property <int> last-step: 30;
     panel-height: 602px;
+
+    pure function step-at(mx: length, my: length, w: length, h: length) -> int {
+        let a = Math.atan2((mx - w / 2) / 1px, (h / 2 - my) / 1px) / 1deg;
+        let s = Math.round((a < 0 ? a + 360 : a) / 6);
+        s >= 60 ? 0 : s
+    }
 
     Text {
         y: 47px;
@@ -744,7 +857,7 @@ export component TimerSheet inherits Sheet {
         height: 2 * root.r;
         viewbox-width: 2 * root.r / 1px;
         viewbox-height: 2 * root.r / 1px;
-        stroke: T.fg.with-alpha(0.08);
+        stroke: root.minutes >= 60 ? #1a1a1a4d : T.fg.with-alpha(0.08);
         stroke-width: 3px;
         commands: "M " + (root.r / 1px) + " 1.5 A " + (root.r / 1px - 1.5) + " " + (root.r / 1px - 1.5) + " 0 1 1 " + (root.r / 1px - 0.01) + " 1.5";
         opacity: root.end-of-track ? 0.4 : 1;
@@ -762,8 +875,8 @@ export component TimerSheet inherits Sheet {
         opacity: root.end-of-track ? 0.4 : 1;
     }
     Rectangle {
-        x: root.cx + (root.r - 1.5px) * Math.sin(root.turn * 360deg) - self.width / 2;
-        y: root.cy - (root.r - 1.5px) * Math.cos(root.turn * 360deg) - self.height / 2;
+        x: root.cx + (root.r - 1.5px) * Math.sin(root.knob * 360deg) - self.width / 2;
+        y: root.cy - (root.r - 1.5px) * Math.cos(root.knob * 360deg) - self.height / 2;
         width: 19px;
         height: 19px;
         border-radius: 9.5px;
@@ -782,10 +895,14 @@ export component TimerSheet inherits Sheet {
         vertical-alignment: center;
     }
     Text {
-        y: root.cy - 30px;
+        y: Now.timer-on ? root.cy - 30px : root.cy - 36px;
         width: parent.width;
-        height: 60px;
-        text: Now.timer-on ? Now.timer-left : (root.minutes < 10 ? "0" : "") + root.minutes + ":00";
+        height: 54px;
+        text: Now.timer-on
+            ? Now.timer-left
+            : root.minutes >= 60
+                ? Math.floor(root.minutes / 60) + ":" + (root.rem < 10 ? "0" : "") + root.rem + ":00"
+                : (root.minutes < 10 ? "0" : "") + root.minutes + ":00";
         color: T.fg;
         font-family: T.display-font;
         font-weight: 700;
@@ -799,10 +916,55 @@ export component TimerSheet inherits Sheet {
         width: 2 * root.r + 80px;
         height: 2 * root.r + 80px;
         enabled: !root.end-of-track && !Now.timer-on;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                let s = root.step-at(self.mouse-x, self.mouse-y, self.width, self.height);
+                if root.minutes < 60 {
+                    root.minutes = s;
+                } else {
+                    let d = s - root.rem;
+                    let delta = d > 30 ? d - 60 : (d < -30 ? d + 60 : d);
+                    root.minutes = min(root.max-minutes, max(0, root.minutes + delta));
+                }
+                root.last-step = s;
+            }
+        }
         moved => {
             if self.pressed {
-                let a = Math.atan2((self.mouse-x - self.width / 2) / 1px, (self.height / 2 - self.mouse-y) / 1px) / 1deg;
-                root.minutes = Math.round((a < 0 ? a + 360 : a) / 6);
+                let s = root.step-at(self.mouse-x, self.mouse-y, self.width, self.height);
+                let d = s - root.last-step;
+                let delta = d > 30 ? d - 60 : (d < -30 ? d + 60 : d);
+                let next = min(root.max-minutes, max(0, root.minutes + delta));
+                if next != root.minutes {
+                    root.minutes = next;
+                    root.last-step = s;
+                }
+            }
+        }
+    }
+    if !Now.timer-on: HorizontalLayout {
+        x: root.cx - 59px;
+        y: root.cy + 26px;
+        width: 118px;
+        height: 30px;
+        spacing: 10px;
+        opacity: root.end-of-track ? 0.4 : 1;
+        for step in [-15, 15]: Rectangle {
+            width: 54px;
+            height: 30px;
+            border-radius: 15px;
+            background: btn.pressed ? T.fg.with-alpha(0.16) : T.fg.with-alpha(0.08);
+            Text {
+                text: step < 0 ? "−15" : "+15";
+                color: T.fg.with-alpha(0.85);
+                font-size: 14px;
+                font-weight: 500;
+            }
+            btn := TouchArea {
+                enabled: !root.end-of-track;
+                clicked => {
+                    root.minutes = min(root.max-minutes, max(0, root.minutes + step));
+                }
             }
         }
     }

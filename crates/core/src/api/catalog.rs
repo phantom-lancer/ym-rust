@@ -9,8 +9,8 @@ use std::sync::OnceLock;
 use super::client::{now, sign, Api, CLASSIC};
 use super::types::{
     album_card, album_tracks, artist_card, cards, parse_album, parse_artist, parse_credits, parse_lrc, parse_playlist, parse_track,
-    plain_text, playlist_card, release_card, results, s, str_of, Album, Artist, ArtistFull, Card, ChartTrack, Lyrics, Res, Search,
-    SearchLanding, Track, TrackInfo,
+    plain_text, playlist_card, release_card, results, s, search_history, str_of, Album, Artist, ArtistFull, Card, ChartTrack, Lyrics, Res,
+    Search, SearchLanding, Track, TrackInfo,
 };
 
 /// Названия жанров по id, для классического интерфейса.
@@ -96,8 +96,18 @@ impl Api {
                         .collect()
                 })
                 .unwrap_or_default(),
-            history: cards(&self.get_raw("/landing-blocks/history").unwrap_or_default()),
+            history: search_history(&self.get_raw("/landing-blocks/history").unwrap_or_default()),
         })
+    }
+
+    /// Очистить историю поиска пользователя.
+    pub fn clear_search_history(&self, uid: &str) -> Res<()> {
+        let (status, text) = self.send_text(self.desktop_req(Method::GET, &format!("/users/{uid}/search-history/clear")))?;
+        if status.is_success() {
+            Ok(())
+        } else {
+            Err(format!("HTTP {status}: {}", text.chars().take(120).collect::<String>()))
+        }
     }
 
     pub fn artist_full(&self, id: &str) -> Res<ArtistFull> {
@@ -270,12 +280,7 @@ impl Api {
 
     pub fn search(&self, text: &str, kind: &str) -> Res<Search> {
         let v = self.get("/search", &[("text", text), ("type", kind), ("page", "0"), ("nocorrect", "false")])?;
-        Ok(Search {
-            tracks: results(&v, "tracks", parse_track),
-            artists: results(&v, "artists", parse_artist),
-            albums: results(&v, "albums", parse_album),
-            playlists: results(&v, "playlists", parse_playlist),
-        })
+        Ok(parse_search(&v))
     }
 
     /// Подсказки поиска: лучший результат и варианты запроса.
@@ -408,6 +413,17 @@ impl Api {
 }
 
 
+fn parse_search(v: &Value) -> Search {
+    Search {
+        tracks: results(v, "tracks", parse_track),
+        artists: results(v, "artists", parse_artist),
+        albums: results(v, "albums", parse_album),
+        playlists: results(v, "playlists", parse_playlist),
+        podcasts: results(v, "podcasts", parse_album),
+        podcast_episodes: results(v, "podcast_episodes", parse_track),
+    }
+}
+
 /// Карточка из списка поста: `{"playlist": …}`, `{"album": …}` или `{"artist": …}`.
 // Десктопному клиенту элементы приходят без обёртки `{"album": …}`, мобильному — с ней.
 fn promotion_card(kind: &str, item: &Value) -> Option<Card> {
@@ -441,5 +457,18 @@ mod tests {
         let flat = promotion_card("albums", &album).unwrap();
         let wrapped = promotion_card("albums", &serde_json::json!({"album": album})).unwrap();
         assert_eq!((flat.title.as_str(), wrapped.title.as_str()), ("HYPNOTIZE", "HYPNOTIZE"));
+    }
+
+    #[test]
+    fn search_parses_podcasts_and_episodes() {
+        let v = serde_json::json!({
+            "podcasts": {"results": [{"id": 10, "title": "Подкаст", "type": "podcast"}]},
+            "podcast_episodes": {"results": [{"id": 20, "title": "Выпуск", "type": "podcast-episode", "albums": [{"id": 10, "title": "Подкаст"}]}]},
+        });
+        let r = parse_search(&v);
+        assert_eq!(r.podcasts.len(), 1);
+        assert_eq!((r.podcasts[0].id.as_str(), r.podcasts[0].kind.as_str()), ("10", "podcast"));
+        assert_eq!(r.podcast_episodes.len(), 1);
+        assert_eq!((r.podcast_episodes[0].id.as_str(), r.podcast_episodes[0].album_title.as_str()), ("20", "Подкаст"));
     }
 }

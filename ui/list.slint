@@ -39,6 +39,68 @@ export component HeaderButton inherits Rectangle {
     }
 }
 
+// Пилюля прогресса скачивания в шапке: круговой прогресс с крестиком отмены и процентом.
+component DownloadPill inherits Rectangle {
+    in property <int> pct;
+    callback clicked;
+    property <float> p: max(0, min(0.9999, pct / 100));
+    property <angle> a: p * 360deg;
+    height: 40px;
+    width: 38px + pct-label.preferred-width + 14px;
+    border-radius: self.height / 2;
+    background: ta.pressed ? Theme.controls-color-secondary-default-pressed : ta.has-hover ? Theme.controls-color-secondary-default-hovered : Theme.controls-color-secondary-default-enabled;
+    animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
+    Rectangle {
+        x: 8px;
+        y: 8px;
+        width: 24px;
+        height: 24px;
+        Rectangle {
+            x: 2px;
+            y: 2px;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            border-width: 2px;
+            border-color: Theme.controls-color-secondary-on-default-enabled.transparentize(0.75);
+        }
+        if root.p > 0: Path {
+            width: 24px;
+            height: 24px;
+            viewbox-width: 24;
+            viewbox-height: 24;
+            stroke: Theme.controls-color-primary-default-enabled;
+            stroke-width: 2px;
+            fill: transparent;
+            MoveTo { x: 12; y: 2; }
+            ArcTo {
+                radius-x: 10;
+                radius-y: 10;
+                x: 12 + 10 * sin(root.a);
+                y: 12 - 10 * cos(root.a);
+                large-arc: root.p > 0.5;
+                sweep: true;
+            }
+        }
+        Icon {
+            source: Icons.close-xxxs;
+            size: 12px;
+            colorize: Theme.controls-color-secondary-on-default-enabled;
+        }
+    }
+    pct-label := Label {
+        x: 38px;
+        text: root.pct + "%";
+        font-size: Theme.font-size-label-s;
+        font-weight: 500;
+        color: Theme.controls-color-secondary-on-default-enabled;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
 component ListContent inherits TouchArea {
     property <bool> album: App.list-kind == "album";
     property <bool> likes: App.list-kind == "likes";
@@ -399,7 +461,8 @@ component ListContent inherits TouchArea {
                         icon: Icons.more-small;
                         clicked => { App.open-list-menu(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height); }
                     }
-                    if likes: HeaderButton { icon: Icons.download-small; clicked => { App.list-download(); } }
+                    if App.list-downloading: DownloadPill { pct: App.list-download-pct; clicked => { App.list-download(); } }
+                    if !App.list-downloading && likes: HeaderButton { icon: Icons.download-small; clicked => { App.list-download(); } }
                 }
                 // Не левее ряда кнопок, даже если замер подписей ошибся (#233).
                 Rectangle {

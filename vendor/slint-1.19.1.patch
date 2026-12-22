@@ -983,3 +983,23 @@ diff -ruN a/i-slint-core/window.rs b/i-slint-core/window.rs
          // Make Tab/Backtab handle keyboard focus
          let extra_mod = internal_key_event.key_event.modifiers.control
              || internal_key_event.key_event.modifiers.meta
+diff -ruN a/i-slint-renderer-skia/software_surface.rs b/i-slint-renderer-skia/software_surface.rs
+--- i-slint-renderer-skia/software_surface.rs
++++ i-slint-renderer-skia/software_surface.rs
+@@ -98,7 +98,15 @@
+                     }
+                 })
+                 .collect::<Vec<_>>();
+-            target_buffer.present_with_damage(&damage_rects)
++            // A Wayland commit that attaches a buffer without any damage is not picked up by
++            // KWin: it keeps holding the previous buffer and never releases it, so the next
++            // `buffer_mut()` blocks forever and the window stops answering pings. Present the
++            // whole buffer instead.
++            if damage_rects.is_empty() {
++                target_buffer.present()
++            } else {
++                target_buffer.present_with_damage(&damage_rects)
++            }
+         } else {
+             target_buffer.present()
+         }

@@ -236,6 +236,7 @@ pub struct Api {
     #[cfg(test)]
     test_base: Option<String>,
     pub(super) http: Client,
+    stream_http: Client,
     token: String,
 }
 
@@ -248,8 +249,15 @@ impl Api {
             .gzip(true)
             .build()
             .expect("http client");
+        let stream_http = Client::builder()
+            .timeout(STREAM_TIMEOUT)
+            .connect_timeout(Duration::from_secs(10))
+            .user_agent("Yandex-Music-API")
+            .build()
+            .expect("stream http client");
         Api {
             http,
+            stream_http,
             token: token.trim().to_string(),
             #[cfg(test)]
             test_base: None,
@@ -258,9 +266,15 @@ impl Api {
 
     #[cfg(test)]
     pub(crate) fn local_server(base: String) -> Self {
+        Self::local_server_with_stream_timeout(base, Duration::from_secs(5))
+    }
+
+    #[cfg(test)]
+    fn local_server_with_stream_timeout(base: String, timeout: Duration) -> Self {
         Self {
             test_base: Some(base),
             http: Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().unwrap(),
+            stream_http: Client::builder().no_proxy().timeout(timeout).build().unwrap(),
             token: String::new(),
         }
     }
@@ -532,9 +546,9 @@ impl Api {
         Ok(n)
     }
 
-    /// Открыть аудио с байта `from` с таймаутом `STREAM_TIMEOUT`.
+    /// Открыть аудио с байта `from` с таймаутом простоя чтения `STREAM_TIMEOUT`.
     pub fn open_from(&self, url: &str, from: u64) -> Res<reqwest::blocking::Response> {
-        let mut req = self.http.get(url).header(reqwest::header::ACCEPT_ENCODING, "identity").timeout(STREAM_TIMEOUT);
+        let mut req = self.stream_http.get(url).header(reqwest::header::ACCEPT_ENCODING, "identity");
         if from > 0 {
             req = req.header(reqwest::header::RANGE, format!("bytes={from}-"));
         }
@@ -636,5 +650,68 @@ mod tests {
         assert!(url.starts_with("https://storage.mds.yandex.net/get-mp3/"), "{url}");
         assert!(url.ends_with("/1700000000/x/y"), "{url}");
         assert_eq!(url, direct_mp3(xml).unwrap());
+    }
+
+    #[test]
+    fn open_from_keeps_streaming_past_timeout() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = server.local_addr().unwrap();
+        let h = std::thread::spawn(move || {
+            let (mut sock, _) = server.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 256];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = sock.read(&mut buf).unwrap();
+                if n == 0 { break; }
+                request.extend_from_slice(&buf[..n]);
+            }
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n").unwrap();
+            for b in b"abcdef" {
+                std::thread::sleep(Duration::from_millis(80));
+                sock.write_all(&[*b]).unwrap();
+                sock.flush().unwrap();
+            }
+        });
+        let api = Api::local_server_with_stream_timeout(format!("http://{addr}"), Duration::from_millis(150));
+        let mut resp = api.open_from(&format!("http://{addr}/track.flac"), 0).unwrap();
+        let mut body = Vec::new();
+        resp.read_to_end(&mut body).unwrap();
+        assert_eq!(body, b"abcdef");
+        h.join().unwrap();
+    }
+
+    #[test]
+    fn open_from_times_out_when_stream_stalls() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpListener;
+        let server = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = server.local_addr().unwrap();
+        let h = std::thread::spawn(move || {
+            let (mut sock, _) = server.accept().unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0u8; 256];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = sock.read(&mut buf).unwrap();
+                if n == 0 { break; }
+                request.extend_from_slice(&buf[..n]);
+            }
+            sock.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\n").unwrap();
+            sock.write_all(b"a").unwrap();
+            sock.flush().unwrap();
+            std::thread::sleep(Duration::from_millis(500));
+            let _ = sock.write_all(b"bcdef");
+        });
+        let api = Api::local_server_with_stream_timeout(format!("http://{addr}"), Duration::from_millis(150));
+        let mut resp = api.open_from(&format!("http://{addr}/track.flac"), 0).unwrap();
+        let mut first = [0u8; 1];
+        resp.read_exact(&mut first).unwrap();
+        assert_eq!(&first, b"a");
+        let mut rest = [0u8; 5];
+        let started = std::time::Instant::now();
+        assert!(resp.read(&mut rest).is_err());
+        assert!(started.elapsed() < Duration::from_millis(450));
+        h.join().unwrap();
     }
 }

@@ -145,6 +145,11 @@ pub fn remove() {
     }
 }
 
+/// Установлен ли значок в трее.
+pub fn active() -> bool {
+    TRAY.with(|t| t.borrow().is_some())
+}
+
 /// Для второго запуска: попросить работающий экземпляр показать окно.
 pub fn wake_existing() -> bool {
     let class = wide(CLASS);

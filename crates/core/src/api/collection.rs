@@ -348,6 +348,16 @@ impl Api {
             .map(|_| ())
     }
 
+    /// Переключить видимость плейлиста (`private`/`public`); для «Мне нравится» меняется настройка аккаунта.
+    pub fn set_playlist_visibility(&self, uid: &str, kind: &str, private: bool) -> Res<()> {
+        let value = if private { "private" } else { "public" };
+        if kind == "3" {
+            return self.set_account_setting("userMusicVisibility", value);
+        }
+        self.send(self.req(Method::POST, &format!("/users/{uid}/playlists/{kind}/visibility")).form(&[("value", value)]))
+            .map(|_| ())
+    }
+
     pub fn delete_playlist(&self, uid: &str, kind: &str) -> Res<()> {
         self.send(self.req(Method::POST, &format!("/users/{uid}/playlists/{kind}/delete"))).map(|_| ())
     }
