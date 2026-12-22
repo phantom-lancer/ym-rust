@@ -1,5 +1,6 @@
 //! Сессия «Моей волны», учёт прослушиваний (`/plays`), фидбек ротору и синхронизация Ynison.
 
+use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
@@ -7,7 +8,8 @@ use crate::api::{Api, Res, Track, WaveSession, WAVE};
 use crate::config::log;
 
 use super::queue::QueueState;
-use super::{Job, ListKind, Source};
+use super::{Job, ListKind, Repeat, Source};
+use crate::api::ynison::{Now, Playable, Playback, Playing};
 
 /// Сколько живёт сессия волны без прослушивания: оригинал начинает новую через 9 часов.
 const WAVE_SESSION_TTL: u64 = 9 * 3600;
@@ -118,19 +120,32 @@ pub(super) struct Resume {
     pub tracks: Vec<Track>,
     pub index: usize,
     pub position: f32,
+    pub repeat: Repeat,
+    pub order: Option<Vec<usize>>,
 }
 
 pub(super) fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
     let p = crate::api::ynison::playing(api.token(), &crate::api::ynison::device_id())?;
+    resolve_playing(api, p)
+}
+
+pub(super) fn resolve_playing(api: &Api, p: Playing) -> Res<Option<Resume>> {
     let Some(current) = p.track_id() else { return Ok(None) };
     // Волна дальше подберёт треки сама, из её очереди нужен только текущий.
-    let ids = if p.entity_type == "RADIO" { vec![current.to_string()] } else { p.track_ids.clone() };
-    let tracks = api.tracks(&ids)?;
-    let Some(index) = tracks.iter().position(|t| t.id == current) else { return Ok(None) };
-    let track = &tracks[index];
+    let (ids, selected) = if p.entity_type == "RADIO" {
+        (&p.track_ids[p.index..=p.index], 0)
+    } else {
+        (p.track_ids.as_slice(), p.index)
+    };
+    let by_id: HashMap<_, _> = api.tracks(ids)?.into_iter().map(|t| (t.id.clone(), t)).collect();
+    let Some(track) = by_id.get(current) else { return Ok(None) };
+    // API может пропустить недоступные треки. Считаем позиции до выбранного вхождения.
+    let index = ids[..selected].iter().filter(|id| by_id.contains_key(*id)).count();
+    let tracks: Vec<_> = ids.iter().filter_map(|id| by_id.get(id).cloned()).collect();
+    let order = p.shuffle_indices.filter(|o| o.len() == tracks.len() && p.entity_type != "RADIO");
     let artist = |id: &str| track.artist_list.iter().find(|a| a.id == id).map(|a| a.name.clone()).unwrap_or_default();
     let album = |id: &str| if track.album_id.as_deref() == Some(id) { track.album_title.clone() } else { String::new() };
-    let entity = p.entity_id.clone();
+    let entity = p.entity_id;
     let source = match p.entity_type.as_str() {
         "RADIO" if entity == WAVE => Source::Wave,
         "RADIO" => {
@@ -154,11 +169,12 @@ pub(super) fn fetch_resume(api: &Api) -> Res<Option<Resume>> {
         "ARTIST" => Source::List { kind: ListKind::Artist, title: artist(&entity), id: entity },
         _ => Source::List { kind: ListKind::Tracks, id: String::new(), title: String::new() },
     };
-    Ok(Some(Resume { source, tracks, index, position: p.progress_ms as f32 / 1000.0 }))
+    Ok(Some(Resume { source, tracks, index, repeat: p.repeat, order, position: p.progress_ms as f32 / 1000.0 }))
 }
 
 #[derive(Default)]
 pub(super) struct WaveTracker {
+    pub seeds: Vec<String>,
     pub batch_id: String,
     /// Сессия ротора текущей волны; radioStarted уходит в неё, когда она появится.
     pub session: String,
@@ -402,6 +418,7 @@ impl WaveTracker {
         self.batch_gen += 1;
         self.retry_at = None;
         self.batch_id.clear();
+        self.seeds.clear();
         self.session.clear();
     }
 
@@ -458,12 +475,7 @@ impl WaveTracker {
         }));
     }
 
-    pub fn ynison_now(
-        &self,
-        q: &QueueState,
-        uid: &str,
-        position: f32,
-    ) -> Option<crate::api::ynison::Now> {
+    pub fn ynison_now(&self, q: &QueueState, uid: &str, playback: Playback) -> Option<Now> {
         let current = q.current.as_ref()?;
         let (entity_type, entity_id) = match &q.source {
             Source::Wave => ("RADIO", WAVE.to_string()),
@@ -474,27 +486,42 @@ impl WaveTracker {
             Source::List { kind: ListKind::Artist, id, .. } => ("ARTIST", id.clone()),
             Source::List { kind: ListKind::Tracks, .. } => ("VARIOUS", String::new()),
         };
-        let (tracks, index): (Vec<&Track>, usize) = match &q.list {
-            Some(l) => match l.all.iter().position(|t| t.id == current.id) {
-                Some(i) => (l.all.iter().collect(), i),
-                None => (vec![current], 0),
-            },
-            None => (std::iter::once(current).chain(q.queue.iter().take(20)).collect(), 0),
-        };
-        let playable = |t: &&Track| crate::api::ynison::Playable {
+        let played = if q.list.is_some() { q.list_history.min(q.history.len()) } else { 0 };
+        let mut rows: Vec<_> = q.history[q.history.len() - played..].iter()
+            .chain(std::iter::once(current)).chain(&q.queue).enumerate().collect();
+        // playable_list — исходный порядок, playable_indices — порядок прослушивания.
+        // Используем номер строки, потому что один трек может встречаться несколько раз.
+        let shuffle_indices = (q.list.is_some() && q.shuffle).then(|| {
+            rows.sort_by_key(|(_, t)| t.queue_index);
+            let mut indices = vec![0; rows.len()];
+            for (slot, (i, _)) in rows.iter().enumerate() {
+                indices[*i] = slot;
+            }
+            indices
+        });
+        let tracks = rows.into_iter().map(|(_, t)| Playable {
             id: t.id.clone(),
             album_id: t.album_id.clone().unwrap_or_default(),
             title: t.title.clone(),
+            batch_id: t.batch_id.clone(),
+        }).collect();
+        let index = shuffle_indices.as_ref().map_or(played, |order| order[played]);
+        let seeds = if q.is_wave() && self.seeds.is_empty() {
+            entity_id.split(',').filter(|s| !s.is_empty()).map(String::from).collect()
+        } else {
+            self.seeds.clone()
         };
-        Some(crate::api::ynison::Now {
+        Some(Now {
             entity_type,
             entity_id,
             from: self.play_context(&q.source, uid).from,
-            tracks: tracks.iter().map(playable).collect(),
+            tracks,
             index,
-            progress_ms: (position * 1000.0) as u64,
-            duration_ms: current.duration_ms,
-            session: if q.list.is_none() { self.session.clone() } else { String::new() },
+            playback,
+            repeat: q.repeat,
+            shuffle_indices,
+            seeds,
+            session: if q.is_wave() { self.session.clone() } else { String::new() },
         })
     }
 

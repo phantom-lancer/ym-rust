@@ -36,8 +36,6 @@ export component PlayerBar inherits Rectangle {
     property <bool> show-progress: on && (bar-ta.has-hover || seek-ta.has-hover || dragging);
     property <float> rail-alpha: show-progress ? 1 : 0;
     animate rail-alpha { duration: App.motion && !dragging ? Theme.duration-transition : 0ms; easing: ease; }
-    property <float> tip-alpha: on && (seek-ta.has-hover || dragging) ? 1 : 0;
-    animate tip-alpha { duration: App.motion && !dragging ? Theme.duration-transition : 0ms; easing: ease; }
     property <float> hover-progress: max(0, min(1, seek-ta.mouse-x / root.width));
 
     inner := Rectangle {
@@ -155,7 +153,7 @@ export component PlayerBar inherits Rectangle {
                 }
             }
             // Каждый исполнитель — отдельная ссылка.
-            if on: ArtistLinks {
+            if on && App.artist-list.length > 0: ArtistLinks {
                 x: 81px;
                 y: 40px;
                 width: min(self.content-width, c - 188px - self.x - 16px);
@@ -164,6 +162,18 @@ export component PlayerBar inherits Rectangle {
                 ink: #ffffff80;
                 ink-hover: #ffffffe6;
                 clicked(i) => { App.open-current-artist(i); }
+            }
+            if on && App.artist-list.length == 0: Label {
+                x: 81px;
+                y: 40px;
+                width: min(self.preferred-width, c - 188px - self.x - 16px);
+                height: 20px;
+                text: App.artists;
+                overflow: elide;
+                vertical-alignment: center;
+                font-size: Theme.font-size-label-m;
+                font-weight: 500;
+                color: #ffffff80;
             }
 
             BarButton { x: c - 188px; y: 18px; width: 44px; height: 44px; icon: App.disliked ? Icons.disliked : Icons.dislike; tip: T.t("Не нравится"); enabled: on; clicked => { App.dislike(); } }
@@ -235,9 +245,9 @@ export component PlayerBar inherits Rectangle {
         border-radius: self.width / 2;
         background: Theme.controls-color-primary-default-enabled;
     }
-    if tip-alpha > 0: Rectangle {
-        opacity: root.tip-alpha;
-        property <float> at: dragging ? shown : hover-progress;
+    if rail-alpha > 0: Rectangle {
+        opacity: root.rail-alpha;
+        property <float> at: root.shown;
         x: max(0px, min(root.width - self.width, root.width * at - self.width / 2));
         y: -32px;
         width: time.preferred-width + 16px;

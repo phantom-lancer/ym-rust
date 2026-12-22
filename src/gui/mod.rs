@@ -101,12 +101,17 @@ impl Ctx {
             best: t.best,
             available: true,
             artist_names: ModelRc::from(Rc::new(VecModel::from(
-                t.artist_list.iter().map(|a| SharedString::from(a.name.as_str())).collect::<Vec<_>>(),
+                if t.artist_list.iter().all(|a| a.id.is_empty()) {
+                    Vec::new()
+                } else {
+                    t.artist_list.iter().map(|a| SharedString::from(a.name.as_str())).collect::<Vec<_>>()
+                },
             ))),
             shift: 0,
             num: 0,
             date: SharedString::new(),
             soon: false,
+            dl_state: 0,
         }
     }
 
@@ -291,7 +296,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
 
     let _timers = shell::bind_window(&ui, &places, &player);
 
-    if !start_hidden {
+    if !start_hidden || !crate::platform::tray_active() {
         reveal(&ui);
     }
     slint::run_event_loop_until_quit()?;

@@ -1,11 +1,130 @@
 // Поиск: вкладки «Популярное» и «История», результаты по типам.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, Cover, Shimmer, NavArrows, Field, ScrollBar, Label } from "widgets.slint";
+import { Icons, Icon, Cover, Shimmer, NavArrows, Field, ScrollBar, Label, ExplicitMark, PillButton } from "widgets.slint";
 import { T, App } from "state.slint";
-import { ChartRow } from "models.slint";
+import { ChartRow, PlaylistCardAction, PlaylistCardState, SearchHistoryRow } from "models.slint";
 import { TrackRow, BlockHeader, Tab, ChartLine } from "rows.slint";
 import { Shelf, CarouselArrow } from "shelf.slint";
+
+// Строка сущности (исполнитель, альбом, плейлист) в истории поиска в стиле `TrackRow`.
+component HistoryEntityRow inherits TouchArea {
+    in property <SearchHistoryRow> item;
+    callback open();
+    property <PlaylistCardState> state: item.playlist-target != ""
+        ? App.playlist-card-state(item.playlist-target, App.playlist-card-revision)
+        : { pinned: false, liked: false, can-like: false, trailer: false };
+    property <bool> hot: root.has-hover;
+    property <float> emphasis: hot ? 1 : 0;
+    animate emphasis { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+    property <length> text-end: state.can-like ? root.width - 111px : root.width - 48px;
+    height: 56px;
+    mouse-cursor: MouseCursor.pointer;
+    clicked => { root.open(); }
+
+    Rectangle {
+        border-radius: Theme.radius-size-s;
+        background: Theme.surface-color-primary-enabled-list.transparentize(1 - root.emphasis);
+    }
+    Cover {
+        x: 8px;
+        y: 8px;
+        width: 40px;
+        height: 40px;
+        radius: item.round ? 20px : Theme.radius-size-xs;
+        source: item.track.cover;
+        if item.playlist-target != "": Rectangle {
+            visible: root.emphasis > 0;
+            background: Theme.surface-color-primary-enabled-entity.transparentize(1 - 0.8 * root.emphasis);
+            Rectangle { background: Theme.surface-color-primary-enabled-list.transparentize(1 - root.emphasis); }
+            Path {
+                x: play-area.x; y: play-area.y;
+                width: play-area.width; height: play-area.height;
+                viewbox-width: 24; viewbox-height: 24;
+                commands: "M24 12C24 5.37258 18.6274 0 12 0C5.37258 0 0 5.37258 0 12C0 18.6274 5.37258 24 12 24C18.6274 24 24 18.6274 24 12ZM9.75 12V7.875H10.3125C10.3125 7.875 13.125 10.4062 16.5 11.7188V12.2812C13.125 13.5938 10.3125 16.125 10.3125 16.125H9.75Z";
+                fill: #fff.transparentize(1 - root.emphasis);
+                transform-scale: play-area.has-hover ? 1.05 : 1;
+                animate transform-scale { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+            }
+            play-area := TouchArea {
+                width: 24px; height: 24px;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { App.playlist-card-action(PlaylistCardAction.play, item.playlist-target, item.track.title, 0px, 0px); }
+            }
+        }
+    }
+    HorizontalLayout {
+        x: 60px;
+        y: item.subtitle != "" ? 9px : 20px;
+        height: 16px;
+        width: text-end - self.x - 8px;
+        spacing: 4px;
+        Label {
+            text: item.track.title;
+            overflow: elide;
+            horizontal-stretch: 0;
+            font-size: Theme.font-size-label-m;
+            font-weight: 500;
+            color: Theme.controls-color-primary-text-enabled-variant;
+            clicked => { root.open(); }
+        }
+        if item.track.explicit: ExplicitMark { y: -1px; }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if item.subtitle != "": Label {
+        x: 60px;
+        y: 30px;
+        width: min(self.preferred-width, text-end - self.x - 8px);
+        text: item.subtitle;
+        overflow: elide;
+        font-size: Theme.font-size-label-m;
+        font-weight: 500;
+        color: Theme.controls-color-primary-text-enabled;
+        clicked => { root.open(); }
+    }
+    if state.can-like: Rectangle {
+        x: parent.width - 111px;
+        y: 8px;
+        width: 40px;
+        height: 40px;
+        Icon {
+            source: state.liked ? Icons.liked-small : Icons.like-small;
+            size: 20px;
+            colorize: like-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
+            animate colorize { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+        }
+        like-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { App.playlist-card-action(PlaylistCardAction.like, item.playlist-target, item.track.title, 0px, 0px); }
+        }
+    }
+    if item.has-menu: Rectangle {
+        x: parent.width - 48px;
+        y: 8px;
+        width: 40px;
+        height: 40px;
+        Icon {
+            visible: root.hot;
+            source: Icons.more-small;
+            size: 20px;
+            colorize: more-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
+        }
+        more-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                App.playlist-card-action(PlaylistCardAction.menu, item.playlist-target, item.track.title,
+                    self.absolute-position.x + 20px, self.absolute-position.y + 40px);
+            }
+        }
+    }
+    if !item.has-menu || !root.hot: Icon {
+        x: parent.width - 38px;
+        y: 18px;
+        source: Icons.arrow-right;
+        size: 20px;
+        colorize: Theme.controls-color-primary-text-enabled;
+    }
+}
 
 // Строка чарта: место и стрелка слева, дальше обычная строка трека.
 export component SearchPage inherits Rectangle {
@@ -68,13 +187,69 @@ export component SearchPage inherits Rectangle {
 
             // История
             if !typing && App.search-tab == 1: VerticalLayout {
-                if App.search-history.length == 0: Label {
-                    text: T.t("Здесь появится то, что вы искали");
-                    font-size: Theme.font-size-label-m;
-                    font-weight: 500;
-                    color: Theme.controls-color-primary-text-enabled;
+                spacing: 0;
+                if App.search-loading && App.search-history-rows.length == 0: Rectangle {
+                    height: 5 * 56px;
+                    for i in 10: Shimmer {
+                        x: floor(i / 5) * (col-w + 24px);
+                        y: mod(i, 5) * 56px + 8px;
+                        width: 40px;
+                        height: 40px;
+                        border-radius: Theme.radius-size-s;
+                    }
                 }
-                Shelf { title: T.t("История поиска"); block: "search-history"; items: App.search-history; size: 186px; arrows: false; }
+                if !App.search-loading && App.search-history-rows.length == 0: Rectangle {
+                    height: max(200px, root.height - header-h - 80px);
+                    Label {
+                        text: T.t("Здесь будут ваши недавние запросы");
+                        font-size: Theme.font-size-label-l;
+                        font-weight: 400;
+                        color: Theme.controls-color-primary-text-enabled;
+                    }
+                }
+                if App.search-history-rows.length > 0: VerticalLayout {
+                    spacing: 0;
+                    Label {
+                        text: T.t("История поиска");
+                        font-family: "YS Music Headline";
+                        font-size: Theme.font-size-headline-m;
+                        font-weight: 700;
+                        color: Theme.controls-color-primary-text-enabled-variant;
+                    }
+                    Rectangle {
+                        property <int> rows: App.search-history-rows.length <= 10
+                            ? min(5, App.search-history-rows.length)
+                            : ceil(App.search-history-rows.length / 2.0);
+                        height: Theme.spacer-size-xxxl + rows * 56px;
+                        for r[i] in App.search-history-rows: Rectangle {
+                            x: floor(i / max(1, parent.rows)) * (col-w + 24px) - 8px;
+                            y: Theme.spacer-size-xxxl + mod(i, max(1, parent.rows)) * 56px;
+                            width: col-w + 16px;
+                            height: 56px;
+                            if r.is-track: TrackRow {
+                                width: parent.width;
+                                item: r.track;
+                                block: "search-history";
+                                index: i;
+                                play => { App.play-search-history(i); }
+                                like => { App.like-search-history(i); }
+                            }
+                            if !r.is-track: HistoryEntityRow {
+                                width: parent.width;
+                                item: r;
+                                open => { App.open-search-history(i); }
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        padding-top: Theme.spacer-size-l;
+                        alignment: center;
+                        PillButton {
+                            text: T.t("Очистить историю");
+                            clicked => { App.clear-search-history(); }
+                        }
+                    }
+                }
             }
 
             // Результаты по запросу

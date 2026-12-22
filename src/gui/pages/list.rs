@@ -8,6 +8,7 @@ use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecMode
 use yamusic_core::api::{album_kind_word, target, Track, Upload, UPLOAD_LIMIT};
 use yamusic_core::config::log;
 use yamusic_core::data::net_store::{Data, ListData, Net};
+use yamusic_core::data::save::{is_saved_in, list_dir, saved_already, saved_stems, Naming};
 use yamusic_core::fmt::{date_ru, group_digits, tracks_word};
 use yamusic_core::player::{After, Cmd, ListKind, Source};
 
@@ -31,6 +32,7 @@ impl Ctx {
             app.set_list_loading(true);
             return;
         };
+        self.sync_list_download();
         match net.get(&key) {
             None => app.set_list_loading(true),
             Some(Err(e)) => {
@@ -197,8 +199,19 @@ impl Ctx {
             let q = self.ui().global::<App>().get_list_filter().to_lowercase();
             if long[i].matches(&q) {
                 st.list.view.insert(pos, i);
+                let root = crate::gui::modals::music_dir(&st.cfg);
+                let active = st.list.download.as_ref().filter(|d| d.matches(&st.uid, st.list.key.as_deref())).and_then(|d| d.active_id.clone());
                 drop(st);
-                self.tracks.insert(pos, self.track_item(&long[i]));
+                let mut item = self.track_item(&long[i]);
+                let (folder, naming) = list_dir(None, "Мне нравится");
+                item.dl_state = if active.as_deref() == Some(long[i].id.as_str()) {
+                    2
+                } else if saved_already(&root.join(folder), &long[i], naming) || saved_already(&root, &long[i], Naming::Plain) {
+                    1
+                } else {
+                    0
+                };
+                self.tracks.insert(pos, item);
             }
         } else {
             let visible = st.list.view.get(pos) == Some(&i);
@@ -223,13 +236,30 @@ impl Ctx {
             .collect();
         // Строка с тем же треком на прежнем месте обложку заново не попросит (#261).
         let loaded: HashMap<SharedString, Image> = self.tracks.iter().filter(|r| r.cover.size().width > 0).map(|r| (r.id, r.cover)).collect();
+        let root = crate::gui::modals::music_dir(&self.st.borrow().cfg);
+        let (folder, naming) = list_dir(l.album.as_ref().map(|a| a.artists.as_str()), &l.title);
+        let dir = root.join(folder);
+        let stems = saved_stems(&dir);
+        let root_stems = if dir == root { Default::default() } else { saved_stems(&root) };
+        let active_id = {
+            let st = self.st.borrow();
+            st.list.download.as_ref().filter(|d| d.matches(&st.uid, st.list.key.as_deref())).and_then(|d| d.active_id.clone())
+        };
         let mut items: Vec<TrackItem> = view
             .iter()
             .map(|&i| {
-                let mut item = self.track_item(&l.tracks[i]);
+                let t = &l.tracks[i];
+                let mut item = self.track_item(t);
                 if let Some(cover) = loaded.get(&item.id) {
                     item.cover = cover.clone();
                 }
+                item.dl_state = if active_id.as_deref() == Some(t.id.as_str()) {
+                    2
+                } else if is_saved_in(&stems, t, naming) || is_saved_in(&root_stems, t, Naming::Plain) {
+                    1
+                } else {
+                    0
+                };
                 item
             })
             .collect();
@@ -260,7 +290,30 @@ impl Ctx {
         self.ui().global::<App>().set_list_disks(ModelRc::from(Rc::new(VecModel::from(heads))));
         self.st.borrow_mut().list.view = view;
         self.tracks.set_vec(items);
+        self.sync_list_download();
         self.update_list_current();
+    }
+
+    /// Синхронизировать пилюлю прогресса скачивания в шапке с текущей страницей списка.
+    pub(in crate::gui) fn sync_list_download(&self) {
+        let st = self.st.borrow();
+        let active = st.list.download.as_ref().filter(|d| d.matches(&st.uid, st.list.key.as_deref()));
+        let ui = self.ui();
+        let app = ui.global::<App>();
+        app.set_list_downloading(active.is_some());
+        app.set_list_download_pct(active.map_or(0, |d| d.pct()));
+    }
+
+    /// Обновить значок скачивания (0 — нет, 1 — скачан, 2 — качается) у строк с `track_id`.
+    pub(in crate::gui) fn set_track_dl_state(&self, track_id: &str, state: i32) {
+        for i in 0..self.tracks.row_count() {
+            if let Some(mut row) = self.tracks.row_data(i) {
+                if row.id == track_id && row.dl_state != state {
+                    row.dl_state = state;
+                    self.tracks.set_row_data(i, row);
+                }
+            }
+        }
     }
 
     pub(in crate::gui) fn view_track(&self, i: usize) -> Option<Track> {
@@ -579,7 +632,7 @@ pub(super) fn bind(app: &App) {
         with_ctx(|c| {
             let Some(data) = c.list() else { return };
             let Data::List(l) = &*data else { return };
-            let id = l.album.as_ref().and_then(|a| a.artist_list.get(i.max(0) as usize)).map(|a| a.id.clone());
+            let id = l.album.as_ref().and_then(|a| a.artist_list.get(i.max(0) as usize)).map(|a| a.id.clone()).filter(|id| !id.is_empty());
             if let Some(id) = id {
                 c.navigate(Page::Artist, Some(target::artist(&id)), true);
             }

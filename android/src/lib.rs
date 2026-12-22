@@ -18,6 +18,7 @@ use covers::Images;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use yamusic_core::api::{self, auth, Api, Track};
@@ -28,6 +29,14 @@ use yamusic_core::player::{After, Cmd, ListKind, Player, Repeat, Source, Status}
 slint::include_modules!();
 
 static UI: std::sync::OnceLock<slint::Weak<App>> = std::sync::OnceLock::new();
+static PLUS_WARNED: AtomicBool = AtomicBool::new(false);
+
+/// Предупредить один раз за сессию, если нет подписки Яндекс Плюс.
+pub(crate) fn warn_no_plus(s: &yamusic_core::player::Shared) {
+    if s.status == Status::Ready && !s.has_plus && !PLUS_WARNED.swap(true, Ordering::Relaxed) {
+        toast("Нет активной подписки Яндекс Плюс — сервер отдаёт рекламу вместо треков");
+    }
+}
 
 /// Короткое сообщение над мини-плеером, с любого потока.
 pub fn toast(text: impl Into<String>) {
@@ -223,8 +232,10 @@ fn logged_in(ui: &App, token: &str, player: &Player) {
     let p = player.clone();
     let a = api.clone();
     ui.global::<Now>().on_download(move || {
-        if let Some(t) = p.state().track {
+        let s = p.state();
+        if let Some(t) = s.track.clone() {
             download::start(a.clone(), std::path::Path::new(""), yamusic_core::data::save::Naming::Plain, vec![t]);
+            warn_no_plus(&s);
         }
     });
     profile::start(ui, api);
@@ -232,6 +243,7 @@ fn logged_in(ui: &App, token: &str, player: &Player) {
 }
 
 fn logout(ui: &App, player: &Player) {
+    PLUS_WARNED.store(false, Ordering::Relaxed);
     player.send(Cmd::Logout);
     let mut c = Config::load();
     if let Some(token) = c.token.clone() {
@@ -329,6 +341,7 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
         let (Some(t), Some((uid, list)), Some(api)) = (p.state().track, now::playlist(i as usize), now::api()) else { return };
         std::thread::spawn(move || match api.add_to_playlist(&uid, &list.kind, &[t]) {
             Ok(()) => {
+                toast(format!("Добавлено в «{}»", list.title));
                 let _ = slint::invoke_from_event_loop(now::reload_playlists);
             }
             Err(e) => log(format!("добавить в плейлист: {e}")),
@@ -360,7 +373,6 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
             ListKind::Tracks => {}
         }
     });
-    now.on_open_playlists(|| pages::open("playlists"));
     let p = player.clone();
     now.on_back_to_wave(move || {
         p.send(Cmd::Wave(Source::Wave));
@@ -389,6 +401,34 @@ fn bind_player(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
     });
     let s = sleep.clone();
     now.on_stop_timer(move || *s.borrow_mut() = SleepTimer::default());
+    now.on_load_devices(now::load_devices);
+    let p = player.clone();
+    now.on_select_device(move |i| {
+        if i < 0 {
+            p.send(Cmd::TransferDevice(
+                None,
+                Box::new(|res| match res {
+                    Ok(()) => {
+                        let _ = slint::invoke_from_event_loop(|| now::mark_active_device(None));
+                    }
+                    Err(e) => toast(format!("Не удалось переключить: {e}")),
+                }),
+            ));
+            return;
+        }
+        let Some(dev) = now::device(i as usize) else { return };
+        let (id, title) = (dev.id, dev.title);
+        p.send(Cmd::TransferDevice(
+            Some(id.clone()),
+            Box::new(move |res| match res {
+                Ok(()) => {
+                    toast(format!("Воспроизведение переведено на «{title}»"));
+                    let _ = slint::invoke_from_event_loop(move || now::mark_active_device(Some(&id)));
+                }
+                Err(e) => toast(format!("Не удалось переключить: {e}")),
+            }),
+        ));
+    });
 }
 
 /// Качество из настроек → пункт шторки. «Автоматическое» хранится как 3, на десктопе его нет.
@@ -429,7 +469,16 @@ fn tick_sleep(ui: &App, player: &Player, sleep: &Rc<RefCell<SleepTimer>>) {
         *t = SleepTimer::default();
     }
     now.set_timer_on(left > 0.0);
-    now.set_timer_left(now::time(left.ceil()).into());
+    now.set_timer_left(timer_text(left.ceil()).into());
+}
+
+fn timer_text(sec: f32) -> String {
+    let s = sec.max(0.0) as u64;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
 }
 
 /// Состояние плеера → свойства окна и сцена волны.
@@ -444,6 +493,7 @@ fn sync(ui: &App, player: &Player, wave: &Rc<RefCell<Option<wave_gl::Wave>>>, qu
     now.set_loading(s.loading);
     if s.playing {
         ui.set_started(true);
+        warn_no_plus(&s);
     }
     now.set_liked(s.track.as_ref().is_some_and(|t| player.is_liked(&t.id)));
     now.set_progress(if s.duration > 0.0 { s.position / s.duration } else { 0.0 });

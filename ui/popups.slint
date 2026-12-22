@@ -83,6 +83,7 @@ export component MenuRow inherits Rectangle {
     in property <bool> submenu;
     in property <bool> active;
     in property <bool> checked;
+    in property <bool> toggle;
     in property <bool> lit;
     in property <bool> themed;
     callback clicked;
@@ -108,7 +109,7 @@ export component MenuRow inherits Rectangle {
     }
     Label {
         x: has-icon || has-avatar ? 44px : 12px;
-        width: parent.width - self.x - (submenu || checked ? 36px : 12px);
+        width: parent.width - self.x - (toggle ? 52px : submenu || checked ? 36px : 12px);
         text: root.text;
         overflow: elide;
         font-size: Theme.font-size-label-m;
@@ -122,11 +123,29 @@ export component MenuRow inherits Rectangle {
         size: 20px;
         colorize: ink;
     }
-    if checked: Icon {
+    if checked && !toggle: Icon {
         x: parent.width - 32px;
         source: Icons.check;
         size: 20px;
         colorize: ta.has-hover || active ? ink-on : ink;
+    }
+    if toggle: Rectangle {
+        x: parent.width - 44px;
+        y: 8px;
+        width: 32px;
+        height: 20px;
+        border-radius: 10px;
+        background: checked ? Theme.controls-color-primary-default-enabled : themed && !Theme.dark ? #0000001f : #ffffff29;
+        animate background { duration: App.motion ? 150ms : 0ms; }
+        Rectangle {
+            x: checked ? 14px : 2px;
+            y: 2px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: checked ? #000000 : #ffffffcc;
+            animate x { duration: App.motion ? 150ms : 0ms; }
+        }
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -200,14 +219,17 @@ export component TrackMenu inherits Rectangle {
             avatar: App.menu-artist-covers[i];
             submenu: m.submenu;
             checked: m.checked;
+            toggle: m.toggle;
             lit: m.lit;
             themed: App.menu-themed;
             active: App.submenu-open == i;
             hovered => { App.submenu-open = m.submenu ? i : -1; }
             clicked => {
                 if !m.submenu {
-                    App.menu-open = false;
-                    App.submenu-open = -1;
+                    if !m.toggle {
+                        App.menu-open = false;
+                        App.submenu-open = -1;
+                    }
                     App.menu-action(m.id);
                 }
             }

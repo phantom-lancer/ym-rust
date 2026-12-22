@@ -5,11 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
-use yamusic_core::api::{target, Album, Card, Playlist, Track};
+use yamusic_core::api::{target, Album, Card, Playlist, SearchHistoryEntry, Track};
 use yamusic_core::data::net_store::Data;
 use yamusic_core::player::ListKind;
 
-use crate::gui::{with_ctx, App, ChartRow, Ctx, Page};
+use crate::gui::{with_ctx, App, ChartRow, Ctx, Page, SearchHistoryRow, TrackItem};
 
 pub(in crate::gui) const SEARCH_TRACK_KIND: &str = "track";
 
@@ -65,7 +65,9 @@ impl Ctx {
                 app.set_search_mixes(self.card_model("search-mixes", &l.mixes, 112.0));
                 app.set_search_missed(self.card_model("search-missed", &l.missed, 186.0));
                 app.set_search_newpl(self.card_model("search-newpl", &l.new_playlists, 186.0));
-                app.set_search_history(self.card_model("search-history", &l.history, 186.0));
+                let history_cards: Vec<Card> = l.history.iter().map(SearchHistoryEntry::to_card).collect();
+                app.set_search_history(self.card_model("search-history", &history_cards, 186.0));
+                app.set_search_history_rows(self.search_history_model(&l.history));
                 let tracks: Vec<Track> = l.chart.iter().map(|c| c.track.clone()).collect();
                 let rows = Rc::new(VecModel::from(
                     l.chart
@@ -94,9 +96,57 @@ impl Ctx {
                     });
                 }
                 app.set_search_chart(ModelRc::from(rows));
-                self.st.borrow_mut().search.chart = tracks;
+                let mut st = self.st.borrow_mut();
+                st.search.chart = tracks;
+                st.search.history = l.history.clone();
             }
         }
+    }
+
+    fn search_history_model(self: &Rc<Self>, items: &[SearchHistoryEntry]) -> ModelRc<SearchHistoryRow> {
+        let rows = items
+            .iter()
+            .map(|entry| match entry {
+                SearchHistoryEntry::Track(t) => {
+                    let row = SearchHistoryRow {
+                        is_track: true,
+                        track: self.track_item(t),
+                        round: false,
+                        subtitle: SharedString::new(),
+                        playlist_target: SharedString::new(),
+                        has_menu: false,
+                    };
+                    let pics = self.cover(t.cover.as_deref(), 40.0, |r: &mut SearchHistoryRow, img| r.track.cover = img).into_iter().collect();
+                    (row, pics)
+                }
+                SearchHistoryEntry::Card(c) => {
+                    let sub = if c.target.starts_with("artist:") {
+                        crate::i18n::tr("Исполнитель")
+                    } else if !c.subtitle.is_empty() {
+                        c.subtitle.clone()
+                    } else if c.target.starts_with("playlist:") {
+                        crate::i18n::tr("Плейлист")
+                    } else if c.target.starts_with("album:") {
+                        crate::i18n::tr(yamusic_core::api::album_kind_word(&c.kind))
+                    } else {
+                        String::new()
+                    };
+                    let playlist_target = crate::gui::playlist_cards::card_target(&c.target, &c.kind);
+                    let has_menu = !playlist_target.is_empty() && !c.target.starts_with("artist:");
+                    let row = SearchHistoryRow {
+                        is_track: false,
+                        track: TrackItem { title: c.title.clone().into(), explicit: c.explicit, ..Default::default() },
+                        round: c.round,
+                        subtitle: sub.into(),
+                        playlist_target,
+                        has_menu,
+                    };
+                    let pics = self.cover(c.covers.first().map(String::as_str), 40.0, |r: &mut SearchHistoryRow, img| r.track.cover = img).into_iter().collect();
+                    (row, pics)
+                }
+            })
+            .collect();
+        ModelRc::from(crate::gui::CoverModel::new(&self.images, rows))
     }
 
     pub(in crate::gui) fn search_now(self: &Rc<Self>, text: String) {
@@ -219,6 +269,47 @@ pub(super) fn bind(app: &App) {
         with_ctx(|c| {
             let Some(t) = c.st.borrow().search.results.get(i.max(0) as usize).cloned() else { return };
             c.like(t);
+        })
+    });
+    app.on_play_search_history(|i| {
+        with_ctx(|c| {
+            let idx = i.max(0) as usize;
+            let (tracks, pos) = {
+                let st = c.st.borrow();
+                let mut tracks = Vec::new();
+                let mut pos = None;
+                for (k, entry) in st.search.history.iter().enumerate() {
+                    if let Some(t) = entry.track() {
+                        if k == idx {
+                            pos = Some(tracks.len());
+                        }
+                        tracks.push(t.clone());
+                    }
+                }
+                (tracks, pos)
+            };
+            if let Some(pos) = pos {
+                c.play_tracks(tracks, pos, ListKind::Tracks, "search-history", "История поиска");
+            }
+        })
+    });
+    app.on_like_search_history(|i| {
+        with_ctx(|c| {
+            let Some(t) = c.st.borrow().search.history.get(i.max(0) as usize).and_then(SearchHistoryEntry::track).cloned() else { return };
+            c.like(t);
+        })
+    });
+    app.on_open_search_history(|i| {
+        with_ctx(|c| {
+            let Some(card) = c.st.borrow().search.history.get(i.max(0) as usize).map(SearchHistoryEntry::to_card) else { return };
+            c.open_target(&card.target, &card.title);
+        })
+    });
+    app.on_clear_search_history(|| {
+        with_ctx(|c| {
+            if let Some(net) = c.st.borrow().net.clone() {
+                net.clear_search_history();
+            }
         })
     });
 }

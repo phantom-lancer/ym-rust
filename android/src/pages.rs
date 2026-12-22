@@ -72,6 +72,8 @@ enum Key {
     Dislikes,
     Playlists,
     Albums,
+    Shelf,
+    NewEpisodes,
     History,
     Block(String, String, String),
 }
@@ -307,6 +309,18 @@ pub fn start(ui: &App, api: Arc<Api>, player: Player) {
         }
     });
     p.on_pick(|i| pick(i as usize));
+    p.on_pick_current(|| {
+        with(|s| {
+            let Some(t) = s.player.state().track else { return };
+            s.menu_track = Some(t);
+            if now::playlist(0).is_none() {
+                now::reload_playlists();
+            }
+            if let Some(ui) = s.ui.upgrade() {
+                ui.global::<Pages>().set_pick_open(true);
+            }
+        });
+    });
     p.on_pick_artist(|i| {
         if let Some(id) = ARTIST_IDS.with(|ids| ids.borrow().get(i as usize).cloned()) {
             open(&format!("artist:{id}"));
@@ -320,7 +334,8 @@ thread_local! {
 
 /// Одного исполнителя открывает сразу, из нескольких даёт выбрать в шторке.
 pub fn open_artists(artists: &[api::Named]) {
-    match artists {
+    let artists: Vec<&api::Named> = artists.iter().filter(|a| !a.id.is_empty()).collect();
+    match artists.as_slice() {
         [] => {}
         [one] => open(&format!("artist:{}", one.id)),
         many => {
@@ -403,7 +418,9 @@ impl St {
         let cached = self.cache.get(&key).cloned();
         self.stack.push(Entry { id, key: key.clone(), data: cached.clone(), error: String::new(), scroll: 0.0, blocks: Rc::new(VecModel::default()), parts: Vec::new() });
         self.show();
-        if cached.is_some() && !matches!(key, Key::Collection | Key::Likes | Key::LikedArtists | Key::Dislikes | Key::Playlists | Key::Albums | Key::History) {
+        if cached.is_some()
+            && !matches!(key, Key::Collection | Key::Likes | Key::LikedArtists | Key::Dislikes | Key::Playlists | Key::Albums | Key::Shelf | Key::NewEpisodes | Key::History)
+        {
             return;
         }
         let (api, uid) = (self.api.clone(), now::uid());
@@ -569,6 +586,8 @@ fn title_of(key: &Key) -> String {
         Key::Dislikes => "Ваши дизлайки".into(),
         Key::Playlists => "Плейлисты".into(),
         Key::Albums => "Альбомы".into(),
+        Key::Shelf => "Моя полка".into(),
+        Key::NewEpisodes => "Новые выпуски".into(),
         Key::History => "История".into(),
         Key::Landing(_, _, t) | Key::Block(_, _, t) => t.clone(),
         _ => String::new(),
@@ -649,11 +668,13 @@ fn open_target(target: &str, title: &str) {
             Some((u, k)) => Key::Playlist(u.into(), k.into()),
             None => return,
         },
-        "artist" => Key::Artist(arg.into()),
+        "artist" if !arg.is_empty() => Key::Artist(arg.into()),
         "likes" => Key::Likes,
         "history" => Key::History,
         "playlists" => Key::Playlists,
         "albums" => Key::Albums,
+        "shelf" => Key::Shelf,
+        "new-episodes" => Key::NewEpisodes,
         "landing" => {
             let mut p = arg.splitn(2, ':');
             let skel = p.next().unwrap_or("main").to_string();
@@ -751,7 +772,10 @@ fn menu_action(n: i32) {
         }
         7 => open_artists(&t.artist_list),
         8 => player.send(Cmd::DislikeTrack(t, None)),
-        9 => crate::download::start(api, std::path::Path::new(""), Naming::Plain, vec![t]),
+        9 => {
+            crate::download::start(api, std::path::Path::new(""), Naming::Plain, vec![t]);
+            crate::warn_no_plus(&player.state());
+        }
         10 => about(&t),
         _ => {}
     }
@@ -792,6 +816,7 @@ fn pick(i: usize) {
     let Some((uid, list)) = now::playlist(i) else { return };
     std::thread::spawn(move || match api.add_to_playlist(&uid, &list.kind, &[t]) {
         Ok(()) => {
+            crate::toast(format!("Добавлено в «{}»", list.title));
             let _ = slint::invoke_from_event_loop(now::reload_playlists);
         }
         Err(e) => log(format!("добавить в плейлист: {e}")),
@@ -883,7 +908,7 @@ fn action(b: usize, n: i32) {
                     });
                 }
             }
-            (5, Entity::Album(_)) if block.artists.len() > 1 => open_artists(&block.artists),
+            (5, Entity::Album(_)) if block.artists.iter().filter(|a| !a.id.is_empty()).count() > 1 => open_artists(&block.artists),
             (5, _) => {
                 if let Some(key) = block.more.clone() {
                     s.open(key);
@@ -951,6 +976,7 @@ fn action(b: usize, n: i32) {
                 let artist = matches!(d.entity, Entity::Album(_)).then(|| d.head.first().map(|h| h.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default());
                 let (folder, naming) = list_dir(artist.as_deref(), &d.title);
                 crate::download::start(s.api.clone(), &folder, naming, tracks);
+                crate::warn_no_plus(&s.player.state());
             }
             (3, Entity::Album(id)) => sys::share(&format!("https://music.yandex.ru/album/{id}")),
             (3, Entity::Playlist(u, k)) => sys::share(&format!("https://music.yandex.ru/users/{u}/playlists/{k}")),
@@ -1046,7 +1072,7 @@ fn prow(t: &Track, pos: Option<&String>, best: bool) -> PRow {
     PRow {
         id: t.id.clone().into(),
         title: if t.version.is_empty() { t.title.clone() } else { format!("{} {}", t.title, t.version) }.into(),
-        subtitle: t.artists.clone().into(),
+        subtitle: if t.artists.is_empty() { t.album_title.clone() } else { t.artists.clone() }.into(),
         cover: Image::default(),
         explicit: t.explicit,
         pos: pos.cloned().unwrap_or_default().into(),
@@ -1370,7 +1396,7 @@ fn fetch(api: &Api, uid: &str, key: &Key) -> Result<PageData, String> {
                 liked,
                 bg,
                 cards: vec![avatar],
-                more: a.artist_list.first().map(|ar| Key::Artist(ar.id.clone())),
+                more: a.artist_list.iter().find(|ar| !ar.id.is_empty()).map(|ar| Key::Artist(ar.id.clone())),
                 artists: a.artist_list.clone(),
                 ..Block::new(ALBUM_HEAD, &a.title)
             };
@@ -1456,6 +1482,25 @@ fn fetch(api: &Api, uid: &str, key: &Key) -> Result<PageData, String> {
             d.head.push(Block { tabs: tabs.iter().map(|t| (t.0.clone(), Vec::new())).collect(), ..Block::new(CHIPS, "") });
             d.tabs = tabs.into_iter().map(|(t, c)| (t, vec![Block::cards(GRID, "", c)])).collect();
             d
+        }
+        Key::Shelf => {
+            let tabs: Vec<(String, Vec<LCard>)> = api.bookshelf()?.into_iter().map(|(t, c)| (t, c.iter().map(lcard_from).collect())).collect();
+            let mut d = PageData::new("Моя полка", vec![]);
+            d.head.push(Block { tabs: tabs.iter().map(|t| (t.0.clone(), Vec::new())).collect(), ..Block::new(CHIPS, "") });
+            d.tabs = tabs
+                .into_iter()
+                .map(|(t, c)| {
+                    let block = if c.is_empty() { Block { text: "Здесь пока пусто".into(), ..Block::new(EMPTY, "") } } else { Block::cards(GRID, "", c) };
+                    (t, vec![block])
+                })
+                .collect();
+            d
+        }
+        Key::NewEpisodes => {
+            let (title, tracks) = api.new_episodes()?;
+            let title = if title.is_empty() { "Новые выпуски" } else { &title };
+            let head = if tracks.is_empty() { vec![] } else { vec![Block::new(PLAY, ""), Block::tracks("", tracks)] };
+            PageData::new(title, head)
         }
         Key::History => {
             let days = api::history::load(api)?;
@@ -1592,7 +1637,15 @@ fn search(api: &Api, q: &str) -> Result<PageData, String> {
     let artists = r.artists.iter().map(|a| LCard { title: a.name.clone(), covers: a.cover.iter().cloned().collect(), round: true, target: format!("artist:{}", a.id), ..Default::default() }).collect();
     let albums = r.albums.iter().map(|a| lcard_from(&api::album_card(a))).collect();
     let playlists = r.playlists.iter().map(|p| lcard_from(&api::playlist_card(p))).collect();
-    let mut head = vec![Block::tracks("Треки", r.tracks.into_iter().take(10).collect()), Block::cards(ARTISTS, "Исполнители", artists), Block::cards(CARDS, "Альбомы", albums), Block::cards(CARDS, "Плейлисты", playlists)];
+    let podcasts = r.podcasts.iter().map(|a| lcard_from(&api::album_card(a))).collect();
+    let mut head = vec![
+        Block::tracks("Треки", r.tracks.into_iter().take(10).collect()),
+        Block::cards(ARTISTS, "Исполнители", artists),
+        Block::cards(CARDS, "Альбомы", albums),
+        Block::cards(CARDS, "Плейлисты", playlists),
+        Block::cards(CARDS, "Подкасты и книги", podcasts),
+        Block::tracks("Выпуски", r.podcast_episodes.into_iter().take(10).collect()),
+    ];
     head.retain(|b| !b.is_empty());
     if head.is_empty() {
         head.push(Block { text: format!("По запросу «{q}» ничего не нашлось"), ..Block::new(EMPTY, "") });

@@ -143,7 +143,7 @@ impl Api {
         }
         let v = self.session_req("/rotor/session/new", &body)?;
         let id = str_of(&v, "radioSessionId");
-        parse_batch(&v, id)
+        Ok(Batch { seeds, ..parse_batch(&v, id)? })
     }
 
     /// История прослушиваний: оригинал шлёт её при каждой смене трека.

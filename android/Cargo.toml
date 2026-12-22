@@ -1,6 +1,6 @@
 [package]
 name = "yamusic-rs-android"
-version = "1.2.1"
+version = "1.2.2"
 edition = "2021"
 rust-version = "1.95"
 license = "GPL-3.0-only"
@@ -34,6 +34,7 @@ slint-build = "~1.19"
 [patch.crates-io]
 i-slint-core = { path = "../vendor/i-slint-core" }
 i-slint-compiler = { path = "../vendor/i-slint-compiler" }
+i-slint-renderer-skia = { path = "../vendor/i-slint-renderer-skia" }
 
 [profile.release]
 opt-level = "s"

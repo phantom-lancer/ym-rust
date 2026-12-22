@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer, Timer};
-use yamusic_core::api::{target, Album, Card, Pin, Playlist, RadioStation, Track};
+use yamusic_core::api::{target, Album, Card, Pin, Playlist, RadioStation, SearchHistoryEntry, Track};
 use yamusic_core::config::Config;
 use yamusic_core::data::net_store::{Data, Net};
 use yamusic_core::player::trailer::Trailer;
@@ -18,12 +18,23 @@ pub(super) struct ListDownload {
     pub uid: String,
     pub list_key: String,
     pub stop: Arc<AtomicBool>,
+    pub done: usize,
+    pub total: usize,
+    pub active_id: Option<String>,
 }
 
 impl ListDownload {
+    pub(super) fn matches(&self, uid: &str, list_key: Option<&str>) -> bool {
+        let Some(key) = list_key else { return false };
+        self.uid == uid && self.list_key == Self::key(uid, key)
+    }
+
     pub(super) fn stop_for(&self, uid: &str, list_key: Option<&str>) -> Option<&AtomicBool> {
-        let key = list_key?;
-        (self.uid == uid && self.list_key == Self::key(uid, key)).then_some(&self.stop)
+        self.matches(uid, list_key).then_some(&self.stop)
+    }
+
+    pub(super) fn pct(&self) -> i32 {
+        (self.done * 100).checked_div(self.total).map_or(0, |p| p.min(100) as i32)
     }
 
     pub(super) fn key(uid: &str, key: &str) -> String {
@@ -124,6 +135,7 @@ pub(super) struct SearchState {
     pub results: Vec<Track>,
     pub timer: Option<Timer>,
     pub chart: Vec<Track>,
+    pub history: Vec<SearchHistoryEntry>,
 }
 
 #[derive(Default)]
@@ -204,6 +216,8 @@ pub(super) struct State {
     pub net: Option<Net>,
     /// Пока пользователь ничего не включил, плеер показывается пустым — как в официальном приложении.
     pub started: bool,
+    pub plus_warned: bool,
+    pub likes_private: bool,
     pub track_id: Option<String>,
     pub toast_timer: Option<Timer>,
     /// Включённые серверные эксперименты оригинала (`WebNext…` с группой `on`).
@@ -229,6 +243,8 @@ impl State {
             uid: String::new(),
             net: None,
             started: false,
+            plus_warned: false,
+            likes_private: false,
             track_id: None,
             toast_timer: None,
             experiments: HashSet::new(),

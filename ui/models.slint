@@ -35,6 +35,8 @@ export struct TrackItem {
     // Дата выпуска на странице подкаста — вместо исполнителей; «Сегодня» и «Вчера» подсвечены.
     date: string,
     soon: bool,
+    // Статус скачивания трека на странице списка: 0 — нет, 1 — скачан, 2 — качается.
+    dl-state: int,
 }
 
 // Заголовок «Диск N» («Сезон N» у подкаста) в списке альбома: место среди строк и текст.
@@ -90,6 +92,16 @@ export struct ChartRow {
     item: TrackItem,
     pos: string,
     trend: int,
+}
+
+// Строка истории поиска: трек (`is-track`) или сущность (артист, альбом, плейлист).
+export struct SearchHistoryRow {
+    is-track: bool,
+    track: TrackItem,
+    round: bool,
+    subtitle: string,
+    playlist-target: string,
+    has-menu: bool,
 }
 
 // Строка истории. kind: 0 — день, 1 — откуда слушали, 2 — трек, 3 — трек альбома с номером.
@@ -183,6 +195,7 @@ export struct MenuEntry {
     icon: image,
     submenu: bool,
     checked: bool,
+    toggle: bool,
     // Черта над пунктом, как `divider` в VibeContextMenu оригинала.
     divider: bool,
     lit: bool,

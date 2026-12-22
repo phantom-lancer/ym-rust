@@ -99,7 +99,7 @@ impl Buf {
                     Ok(n) => write_at(&b.file, &chunk[..n], have).map(|()| n).map_err(|e| format!("временный файл: {e}")),
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                     Err(e) => {
-                        crate::config::log(format!("загрузка оборвалась на {have} байте: {e}"));
+                        crate::config::log(format!("загрузка оборвалась на {have} байте: {}", crate::config::chain(&e)));
                         let mut resume = |from| {
                             let next = reopen(from)?;
                             let mut part = Segment::from_response(&next, from, segment.total)?;

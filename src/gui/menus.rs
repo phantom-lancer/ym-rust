@@ -18,7 +18,9 @@ use super::{classic, playlist_cards, with_ctx, App, Ctx, Icons, MenuEntry, Page}
 fn menu_artists(t: &Track) -> Vec<&Named> {
     fn push<'a>(list: &'a [Named], out: &mut Vec<&'a Named>) {
         for a in list {
-            out.push(a);
+            if !a.id.is_empty() {
+                out.push(a);
+            }
             push(&a.decomposed, out);
         }
     }
@@ -210,6 +212,8 @@ impl Ctx {
         }
         if !likes {
             items.push(self.menu_entry("list-trailer", "Трейлер", icons.get_m_trailer(), false));
+        }
+        if l.playlist.is_some() || l.album.is_some() || likes {
             let vibe = if l.album.is_some() { "Моя волна по альбому" } else { "Моя волна по плейлисту" };
             items.push(self.menu_entry("list-vibe", vibe, icons.get_m_vibe(), false));
         }
@@ -237,6 +241,14 @@ impl Ctx {
             let poster = if app.get_list_cover().size().width > 0 { "Изменить обложку" } else { "Добавить обложку" };
             items.push(self.menu_entry("list-cover", poster, icons.get_upload(), false));
             items.push(self.menu_entry("list-delete", "Удалить плейлист", icons.get_bucket_small(), false));
+        }
+        if likes || app.get_list_own() {
+            let private = if likes { self.st.borrow().likes_private } else { l.playlist.as_ref().is_some_and(|p| p.private) };
+            items.push(MenuEntry {
+                toggle: true,
+                checked: private,
+                ..self.menu_entry("list-private", "Приватный плейлист", icons.get_m_private(), false)
+            });
         }
         // Без трека menu_playlist добавит весь открытый список.
         self.st.borrow_mut().menu.track = None;
@@ -267,7 +279,7 @@ impl Ctx {
         let link = format!("<a href=\"{url}\">{}</a>", l.title);
         let msg = match (&l.playlist, &l.album) {
             (Some(p), _) => owner_link(&link, &p.owner, &p.login),
-            (_, Some(a)) => match a.artist_list.first().filter(|n| !n.various) {
+            (_, Some(a)) => match a.artist_list.first().filter(|n| !n.various && !n.id.is_empty()) {
                 Some(n) => format!("{link} — <a href=\"https://music.yandex.ru/artist/{}\">{}</a>", n.id, n.name),
                 None => link,
             },
@@ -490,11 +502,19 @@ impl Ctx {
                     let (station, header) = match (&l.playlist, &l.album) {
                         (Some(p), _) => (p.seed(), "Моя волна по плейлисту"),
                         (_, Some(a)) => (target::album(&a.id), "Моя волна по альбому"),
+                        _ if l.kind == ListKind::Likes => {
+                            let uid = self.st.borrow().uid.clone();
+                            if uid.is_empty() {
+                                return;
+                            }
+                            (format!("playlist:{uid}_3"), "Моя волна по плейлисту")
+                        }
                         _ => return,
                     };
                     self.player.send(Cmd::Wave(Source::Seed { station, header: header.into(), title: l.title.clone() }));
                     self.start();
                 }
+                "private" => self.toggle_list_private(),
                 "rename" | "describe" | "delete" if self.ui().global::<App>().get_classic() => self.open_prompt(rest),
                 "playlist" if self.ui().global::<App>().get_classic() => {
                     let Some(data) = self.list() else { return };
@@ -558,7 +578,7 @@ impl Ctx {
                     None => format!("track/{}", t.id),
                 };
                 let mut msg = format!("<a href=\"{}\">{}</a>", track_link(&t), t.title);
-                if let Some(a) = t.artist_list.first() {
+                if let Some(a) = t.artist_list.first().filter(|a| !a.id.is_empty()) {
                     msg += &format!(" — <a href=\"https://music.yandex.ru/artist/{}\">{}</a>", a.id, a.name);
                 }
                 sys::copy_text(&iframe_code(&frame, 614, 244, &msg));
@@ -571,7 +591,7 @@ impl Ctx {
                 }
             }
             "artist" => {
-                if let Some(a) = t.artist_list.first() {
+                if let Some(a) = menu_artists(&t).first() {
                     self.ui().global::<App>().set_fullscreen(false);
                     self.navigate(Page::Artist, Some(target::artist(&a.id)), true);
                 }
@@ -618,6 +638,63 @@ impl Ctx {
         let Data::List(l) = &*data else { return };
         if !l.tracks.is_empty() {
             net.add_to_playlist(&pl, l.tracks.clone(), l.title.clone());
+        }
+    }
+
+    /// Переключить приватность открытого плейлиста («Мне нравится» или своего).
+    fn toggle_list_private(self: &Rc<Self>) {
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        let Some(data) = self.list() else { return };
+        let Data::List(l) = &*data else { return };
+        let likes = l.kind == ListKind::Likes;
+        let (uid, kind) = if likes {
+            (self.st.borrow().uid.clone(), "3".to_string())
+        } else if let Some(p) = l.playlist.as_ref().filter(|p| p.uid == self.st.borrow().uid) {
+            (p.uid.clone(), p.kind.clone())
+        } else {
+            return;
+        };
+        if uid.is_empty() {
+            return;
+        }
+        let ui = self.ui();
+        let items = ui.global::<App>().get_menu_items();
+        let row = (0..items.row_count()).find(|&i| items.row_data(i).is_some_and(|m| m.id == "list-private"));
+        let next = !row
+            .and_then(|i| items.row_data(i))
+            .map(|m| m.checked)
+            .unwrap_or_else(|| if likes { self.st.borrow().likes_private } else { l.playlist.as_ref().is_some_and(|p| p.private) });
+        if likes {
+            self.st.borrow_mut().likes_private = next;
+        }
+        Self::set_menu_checked(&ui, "list-private", next);
+        std::thread::spawn(move || {
+            match net.api.set_playlist_visibility(&uid, &kind, next) {
+                Ok(()) if !likes => Self::refresh_playlist(&net, &uid, &kind),
+                Ok(()) => {}
+                Err(e) => {
+                    log(format!("приватность плейлиста {uid}:{kind}: {e}"));
+                    net.say(crate::i18n::tr("Не удалось изменить настройки приватности"));
+                    let _ = slint::invoke_from_event_loop(move || {
+                        with_ctx(|c| {
+                            if likes {
+                                c.st.borrow_mut().likes_private = !next;
+                            }
+                            Self::set_menu_checked(&c.ui(), "list-private", !next);
+                        })
+                    });
+                }
+            }
+        });
+    }
+
+    fn set_menu_checked(ui: &super::AppWindow, id: &str, checked: bool) {
+        let items = ui.global::<App>().get_menu_items();
+        if let Some(i) = (0..items.row_count()).find(|&i| items.row_data(i).is_some_and(|m| m.id == id)) {
+            if let Some(mut m) = items.row_data(i) {
+                m.checked = checked;
+                items.set_row_data(i, m);
+            }
         }
     }
 
@@ -681,4 +758,24 @@ fn queue_toasts_match_the_original_dictionary() {
     assert_eq!(queue_toast("Плейлист", "Мне нравится", false), "Плейлист Мне нравится добавлен в конец очереди");
     assert_eq!(queue_toast("Глава", "Пролог", true), "Глава Пролог добавлена в начало очереди");
     assert_eq!(queue_toast("Выпуск", "№1", false), "Выпуск №1 добавлен в конец очереди");
+}
+
+#[cfg(test)]
+#[test]
+fn menu_artists_skips_empty_ids() {
+    let ugc = yamusic_core::api::parse_track(&serde_json::json!({
+        "id": "1",
+        "title": "UGC",
+        "artists": [{"name": "Local"}]
+    }))
+    .unwrap();
+    assert!(menu_artists(&ugc).is_empty());
+
+    let mixed = yamusic_core::api::parse_track(&serde_json::json!({
+        "id": "2",
+        "title": "Mix",
+        "artists": [{"name": "Local"}, {"id": 42, "name": "Real"}]
+    }))
+    .unwrap();
+    assert_eq!(menu_artists(&mixed).iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), vec!["42"]);
 }

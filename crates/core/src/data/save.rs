@@ -76,6 +76,33 @@ pub fn saved_already(dir: &std::path::Path, t: &Track, naming: Naming) -> bool {
     })
 }
 
+/// Имена (без расширения, в нижнем регистре) уже скачанных непустых аудиофайлов в папке.
+pub fn saved_stems(dir: &std::path::Path) -> std::collections::HashSet<String> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Default::default() };
+    rd.flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let ext = p.extension()?.to_str()?.to_ascii_lowercase();
+            if !matches!(ext.as_str(), "mp3" | "m4a" | "aac" | "flac") {
+                return None;
+            }
+            if !e.metadata().is_ok_and(|m| m.len() > 0) {
+                return None;
+            }
+            Some(p.file_stem()?.to_str()?.to_lowercase())
+        })
+        .collect()
+}
+
+/// Есть ли трек среди заранее прочитанных `saved_stems`.
+pub fn is_saved_in(stems: &std::collections::HashSet<String>, t: &Track, naming: Naming) -> bool {
+    if stems.is_empty() {
+        return false;
+    }
+    stems.contains(&track_file_stem(t, naming).to_lowercase())
+        || stems.contains(&file_name_max(&format!("{} — {}", t.artists, t.title), 120).to_lowercase())
+}
+
 /// Скачать трек: сначала в `.part`, теги — в mp3 и FLAC, и только после этого переименовать в
 /// готовое имя. Обрыв оставит лишь `.part`, который следующая попытка перезапишет.
 /// Скачать трек в `dir`. Поднятый `stop` прерывает загрузку, недокачанный файл удаляется.
@@ -182,4 +209,26 @@ fn album_goes_to_artist_folder() {
     assert_eq!(list_dir(Some("AC/DC"), "Back in Black"), (Path::new("AC_DC").join("Back in Black"), Naming::Numbered));
     assert_eq!(list_dir(Some(""), "Мне нравится"), ("Мне нравится".into(), Naming::Plain));
     assert_eq!(list_dir(None, "Плейлист: лучшее"), ("Плейлист_ лучшее".into(), Naming::Plain));
+}
+
+#[cfg(test)]
+#[test]
+fn saved_stems_matches_plain_and_legacy_dash() {
+    let dir = std::env::temp_dir().join(format!("yamusic-save-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Perfume - Electro World.mp3"), b"ID3").unwrap();
+    std::fs::write(dir.join("Old — Track.flac"), b"fLaC").unwrap();
+    std::fs::write(dir.join("Empty - Song.mp3"), b"").unwrap();
+    std::fs::write(dir.join("Pending - Song.part"), b"123").unwrap();
+
+    let stems = saved_stems(&dir);
+    let mk = |artists: &str, title: &str| {
+        crate::api::parse_track(&serde_json::json!({"id": "1", "title": title, "artists": [{"name": artists}]})).unwrap()
+    };
+    assert!(is_saved_in(&stems, &mk("Perfume", "Electro World"), Naming::Plain));
+    assert!(is_saved_in(&stems, &mk("Old", "Track"), Naming::Plain));
+    assert!(!is_saved_in(&stems, &mk("Empty", "Song"), Naming::Plain));
+    assert!(!is_saved_in(&stems, &mk("Pending", "Song"), Naming::Plain));
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -102,6 +102,7 @@ export global Pages {
     // 0 волна по треку, 1 лайк, 2 следующим, 3 в очередь, 4 поделиться, 6 альбом, 7 исполнитель, 8 дизлайк, 10 о треке.
     callback menu-action(int);
     callback pick(int);
+    callback pick-current();
 
     in-out property <bool> artists-open;
     in property <[string]> artist-names;
@@ -1607,34 +1608,60 @@ export component MiniPlayer inherits Rectangle {
         width: parent.width * clamp(Now.progress, 0, 1);
         background: T.mini-fill;
     }
-    Cover {
-        x: 10px;
-        y: 8px;
-        width: 44px;
-        height: 44px;
-        source: Now.cover;
+    Rectangle {
+        x: 0;
+        width: parent.width - 104px;
+        height: parent.height;
+        clip: true;
+        Rectangle {
+            x: swipe.shift;
+            animate x { duration: swipe.pressed ? 0ms : 200ms; }
+            width: parent.width;
+            height: parent.height;
+            Cover {
+                x: 10px;
+                y: 8px;
+                width: 44px;
+                height: 44px;
+                source: Now.cover;
+            }
+            Text {
+                x: 66px;
+                y: 10px;
+                width: parent.width - 66px;
+                text: Now.title;
+                color: T.fg;
+                font-size: 17px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            Text {
+                x: 66px;
+                y: 32px;
+                width: parent.width - 66px;
+                text: Now.artists;
+                color: T.fg.with-alpha(0.50);
+                font-size: 14px;
+                overflow: elide;
+            }
+        }
     }
-    Text {
-        x: 66px;
-        y: 10px;
-        width: parent.width - 66px - 104px;
-        text: Now.title;
-        color: T.fg;
-        font-size: 17px;
-        font-weight: 500;
-        overflow: elide;
-    }
-    Text {
-        x: 66px;
-        y: 32px;
-        width: parent.width - 66px - 104px;
-        text: Now.artists;
-        color: T.fg.with-alpha(0.50);
-        font-size: 14px;
-        overflow: elide;
-    }
-    TouchArea {
-        clicked => { root.open(); }
+    swipe := TouchArea {
+        property <length> shift: self.pressed ? self.mouse-x - self.pressed-x : 0px;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && abs(self.mouse-x - self.pressed-x) > abs(self.mouse-y - self.pressed-y) {
+                if self.mouse-x - self.pressed-x < -56px {
+                    Now.next();
+                } else if self.mouse-x - self.pressed-x > 56px {
+                    Now.prev();
+                }
+            }
+        }
+        clicked => {
+            if abs(self.mouse-x - self.pressed-x) <= 56px {
+                root.open();
+            }
+        }
     }
     Rectangle {
         x: parent.width - 100px;
@@ -1810,9 +1837,23 @@ export component PageView inherits Rectangle {
         background: T.bg;
         border-width: 1.5px;
         border-color: #d9c6ff;
+        TouchArea {
+            x: 50px;
+            y: 0;
+            width: parent.width - 50px;
+            height: parent.height;
+            clicked => {
+                if query-input.has-focus {
+                    query-input.clear-focus();
+                }
+                query-input.focus();
+            }
+        }
         Rectangle {
             x: 2px;
+            y: 0;
             width: 48px;
+            height: parent.height;
             Path {
                 width: 24px;
                 height: 24px;
@@ -1826,9 +1867,23 @@ export component PageView inherits Rectangle {
                 clicked => { Pages.back(); }
             }
         }
+        // До пробела Android держит слово в preedit, не в text. Без этой проверки подсказка
+        // остаётся поверх набора.
+        if Pages.query == "" && query-input.preedit-text == "": Text {
+            x: 50px;
+            y: 0;
+            width: parent.width - 66px;
+            height: parent.height;
+            text: "Трек, альбом, исполнитель, подкаст";
+            color: T.fg.with-alpha(0.40);
+            font-size: 17px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
         FocusScope {
-            x: 48px;
-            width: parent.width - 64px;
+            x: 50px;
+            y: 0;
+            width: parent.width - 66px;
             height: parent.height;
             capture-key-pressed(e) => {
                 if e.text == Key.Back {
@@ -1837,25 +1892,24 @@ export component PageView inherits Rectangle {
                 }
                 reject
             }
-            TextInput {
+            query-input := TextInput {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
                 text <=> Pages.query;
                 color: T.fg;
                 font-size: 17px;
                 vertical-alignment: center;
                 single-line: true;
+                init => {
+                    if Pages.query == "" {
+                        self.focus();
+                    }
+                }
                 edited => { Pages.search-edited(self.text); }
                 accepted => { Pages.search-submit(self.text); }
             }
-        }
-        if Pages.query == "": Text {
-            x: 50px;
-            width: parent.width - 64px;
-            height: parent.height;
-            text: "Трек, альбом, исполнитель, подкаст";
-            color: T.fg.with-alpha(0.40);
-            font-size: 17px;
-            vertical-alignment: center;
-            overflow: elide;
         }
     }
 

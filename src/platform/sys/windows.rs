@@ -255,6 +255,8 @@ fn set_icon(hwnd: isize) {
         let small = app_icon(GetSystemMetrics(SM_CXSMICON));
         SendMessageW(h(hwnd), WM_SETICON, ICON_BIG as usize, big as isize);
         SendMessageW(h(hwnd), WM_SETICON, ICON_SMALL as usize, small as isize);
+        SetClassLongPtrW(h(hwnd), GCLP_HICON, big as isize);
+        SetClassLongPtrW(h(hwnd), GCLP_HICONSM, small as isize);
     }
 }
 

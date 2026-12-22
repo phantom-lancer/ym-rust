@@ -72,9 +72,27 @@ const STALL_LIMIT: Duration = Duration::from_secs(3);
 /// Если выход снова сломался быстрее этого, не переоткрываем его, а ставим паузу до Play.
 const BROKEN_AGAIN: Duration = Duration::from_secs(30);
 
+// После естественного конца clear() оставляет в rodio позицию предыдущего трека
+// до первого чтения нового источника. У нового Sink свой счётчик на том же выходе.
+pub(super) fn prepare_sink(sink: &mut Sink, create: impl FnOnce() -> Sink) {
+    sink.clear();
+    if !sink.get_pos().is_zero() {
+        *sink = create();
+        sink.pause();
+    }
+}
+
 impl Engine {
     pub(super) fn sink(&self) -> Option<&Sink> {
         self.audio.as_ref().map(|(_, s)| s)
+    }
+
+    pub(super) fn track_sink(&mut self) -> Option<&Sink> {
+        let gain = self.gain();
+        let (out, sink) = self.audio.as_mut()?;
+        prepare_sink(sink, || out.sink());
+        sink.set_volume(gain);
+        Some(sink)
     }
 
     pub(super) fn ensure_audio(&mut self) -> bool {
@@ -209,6 +227,7 @@ impl Engine {
             self.held_pos = Some(pos);
             if !self.paused {
                 self.paused = true;
+                self.publish_status();
                 if let Some(l) = &mut self.wave.listen {
                     l.stop();
                     l.pause = true;
@@ -247,5 +266,16 @@ impl Engine {
         self.fading = None;
         self.loaded = false;
         self.held_pos = None;
+    }
+
+    /// Закрыть звуковую карту. Пока поток cpal жив, колбэк пишет нули: на чистом ALSA
+    /// устройство занято монопольно, в PipeWire граф остаётся на частоте этого выхода.
+    /// Позицию играющего трека запоминаем, чтобы продолжение открыло карту заново.
+    pub(super) fn release_output(&mut self) {
+        if self.loaded && self.audio.is_some() {
+            self.held_pos = Some(self.pos());
+        }
+        self.audio = None;
+        self.fading = None;
     }
 }

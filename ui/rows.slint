@@ -18,6 +18,39 @@ component Best inherits Rectangle {
     }
 }
 
+// Значок статуса скачивания в строке: зелёная иконка (1) или кольцо загрузки (2).
+component DownloadMark inherits Rectangle {
+    in property <int> state;
+    width: 40px;
+    height: 40px;
+    if state == 1: Icon {
+        source: Icons.downloaded-small;
+        size: 20px;
+        colorize: Theme.message-color-successful-text-enabled;
+    }
+    if state == 2: Rectangle {
+        width: 18px;
+        height: 18px;
+        property <angle> a: App.motion ? mod(animation-tick() / 1000ms, 1) * 360deg : 0deg;
+        Rectangle {
+            border-radius: 9px;
+            border-width: 1.5px;
+            border-color: Theme.controls-color-primary-text-enabled.transparentize(0.65);
+        }
+        Path {
+            width: 18px;
+            height: 18px;
+            viewbox-width: 18;
+            viewbox-height: 18;
+            stroke: Theme.controls-color-primary-default-enabled;
+            stroke-width: 1.5px;
+            fill: transparent;
+            MoveTo { x: 9 + 7.5 * sin(a); y: 9 - 7.5 * cos(a); }
+            ArcTo { radius-x: 7.5; radius-y: 7.5; x: 9 + 7.5 * sin(a + 110deg); y: 9 - 7.5 * cos(a + 110deg); sweep: true; }
+        }
+    }
+}
+
 export component TrackRow inherits TouchArea {
     in property <TrackItem> item;
     in property <bool> current;
@@ -27,7 +60,8 @@ export component TrackRow inherits TouchArea {
     // Показываем молнию только там, где её разрешила страница списка.
     in property <bool> show-best;
     property <bool> has-best-mark: root.show-best && item.best;
-    property <length> text-end: like.x - (root.has-best-mark ? 40px : 0px);
+    property <bool> has-dl-mark: item.dl-state > 0;
+    property <length> text-end: like.x - (root.has-best-mark ? 40px : 0px) - (root.has-dl-mark ? 40px : 0px);
     // Свой плейлист: при наведении корзина левее лайка.
     in property <bool> removable;
     // Выпуск на странице своего подкаста: название открывает карточку выпуска, как ссылка
@@ -157,6 +191,7 @@ export component TrackRow inherits TouchArea {
         clicked(i) => { App.row-open-artist(root.block, root.index, i); }
     }
     if root.has-best-mark: Best { x: like.x - 40px; y: 8px; }
+    if root.has-dl-mark && !(root.removable && root.hot): DownloadMark { x: like.x - (root.has-best-mark ? 80px : 40px); y: 8px; state: item.dl-state; }
     like := Rectangle {
         x: parent.width - 111px;
         y: 8px;
@@ -309,6 +344,7 @@ export component AlbumTrackRow inherits Rectangle {
     in property <TrackItem> item;
     in property <bool> show-best;
     property <bool> has-best-mark: root.show-best && item.best;
+    property <bool> has-dl-mark: item.dl-state > 0;
     in property <bool> current;
     in property <string> pos;
     in property <string> block;
@@ -337,7 +373,7 @@ export component AlbumTrackRow inherits Rectangle {
     }
     HorizontalLayout {
         x: 44px;
-        width: parent.width - 44px - 136px - (root.has-best-mark ? 40px : 0px);
+        width: parent.width - 44px - 136px - (root.has-best-mark ? 40px : 0px) - (root.has-dl-mark ? 40px : 0px);
         height: 20px;
         spacing: 4px;
         // Название открывает карточку трека справа, как в оригинале (#189).
@@ -372,6 +408,7 @@ export component AlbumTrackRow inherits Rectangle {
         Rectangle { horizontal-stretch: 1; }
     }
     if root.has-best-mark: Best { x: parent.width - 151px; }
+    if root.has-dl-mark: DownloadMark { x: parent.width - 111px - (root.has-best-mark ? 80px : 40px); state: item.dl-state; }
     Rectangle {
         x: parent.width - 111px;
         width: 40px;

@@ -1,7 +1,7 @@
 // Общее состояние интерфейса (глобал App) и переводы (T).
 // Rust пишет сюда данные и подписывается на колбэки.
 
-import { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, HistRow, HistTab, LTab, LBlock, LyricLine, MenuEntry, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem, PickItem, RadioItem, RadioGroup } from "models.slint";
+import { Page, PlaylistCardAction, PlaylistCardState, ShortcutItem, TrackItem, DiskRow, AboutLine, PinItem, CardItem, ChartRow, SearchHistoryRow, HistRow, HistTab, LTab, LBlock, LyricLine, MenuEntry, WaveSettingGroup, WheelEntry, TopArtistItem, InfoLine, VibeRoomItem, PickItem, RadioItem, RadioGroup } from "models.slint";
 
 // Перевод: русская строка → строка выбранного языка (словари оригинала, см. src/i18n.rs).
 // Чтение `lang` внутри t() привязывает текст к языку: при смене он пересчитывается.
@@ -195,6 +195,8 @@ export global App {
     in property <[TrackItem]> tracks;
     in property <[DiskRow]> list-disks;
     in property <bool> list-loading;
+    in property <bool> list-downloading;
+    in property <int> list-download-pct;
     in property <int> list-current: -1;
     // Играет этот список: в шапке пауза.
     in property <bool> list-source;
@@ -320,6 +322,7 @@ export global App {
     in property <[CardItem]> search-newpl;
     in property <[ChartRow]> search-chart;
     in property <[CardItem]> search-history;
+    in property <[SearchHistoryRow]> search-history-rows;
     in property <bool> searching;
     in property <bool> search-tracks-only;
     in property <bool> results-loading;
@@ -574,6 +577,10 @@ export global App {
     callback like-chart(int);
     callback play-result(int);
     callback like-result(int);
+    callback play-search-history(int);
+    callback like-search-history(int);
+    callback open-search-history(int);
+    callback clear-search-history();
 
     callback artist-play();
     callback artist-like();
